@@ -56,3 +56,6 @@ header .logo{overflow:hidden;padding:0;background:#3b2668}header .logo img{width
 #welcome .welcome-art{background:radial-gradient(ellipse at 50% 48%,#7651a94d 0%,#33235b 68%);display:flex;align-items:center;justify-content:center;overflow:hidden;padding:18px 10px;min-height:440px}
 #welcome .welcome-avatar{display:block;width:auto;height:clamp(280px,49vh,404px);max-width:100%;max-height:100%;object-fit:contain;filter:drop-shadow(0 10px 12px #160e2b55)}
 @media(max-width:600px){#welcome .welcome-art{min-height:180px;height:24vh;padding:8px}#welcome .welcome-avatar{height:100%;max-height:100%;width:auto}}
+
+/* V3.5: Quranic verse immediately after the basmala */
+#welcome .welcome-verse{color:#e9d4bc;font-size:1.04em;font-weight:600;line-height:1.9;margin-top:0}
