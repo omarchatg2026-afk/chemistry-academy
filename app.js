@@ -1,20 +1,110 @@
-'use strict';const $=s=>document.querySelector(s),key='academy-demo-v1'+(window.ACADEMY_USER_ID?':'+window.ACADEMY_USER_ID:'');let d;try{d=JSON.parse(localStorage.getItem(key))||{}}catch{d={}};for(const k of ['tasks','refs','questions','attempts','exams'])d[k]??=[];const save=()=>{localStorage.setItem(key,JSON.stringify(d));if(typeof window!=='undefined')window.dispatchEvent(new Event('academy-workspace-saved'))};const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const chapters=['Transition Elements','Chemical Analysis','Chemical Equilibrium','Electrochemistry','Organic Chemistry'];d.focus??=[];d.cards??=[];d.lessons??=[];d.announcements??=[];d.preferences??={dark:true};let exam=null;let session=null,selected=null;let page='Dashboard',idx=0,answered=false,seconds=0,active=false;const pages=['Dashboard','Question Bank','Mock Exams','Library','Focus Room','Achievements','Study Planner','Flashcards','Reports','My Learning','Announcements','Settings','Admin'];for(const p of pages){let b=document.createElement('button');b.textContent=p;b.onclick=()=>navigate(p);$('#nav').append(b)}function render(){let h='';if(page==='Dashboard')h='<article><h2>Study overview</h2><p>Questions answered: '+d.attempts.length+'</p><p>Accuracy: '+(d.attempts.length?Math.round(100*d.attempts.filter(x=>x.correct).length/d.attempts.length)+'%':'Not available')+'</p><p>Study time: <span id="clock">'+seconds+'</span> s</p><button id="timer">'+(active?'Pause':'Start')+'</button></article>'+chapters.map(c=>{let a=d.attempts.filter(x=>x.chapter===c);return '<article>'+esc(c)+'<p>'+a.length+' attempts · '+(a.length?Math.round(100*a.filter(x=>x.correct).length/a.length)+'% accuracy':'No evidence yet')+'</p></article>'}).join('');if(page==='Study Planner')h='<article><h2>To-do list</h2><form id="task"><input name="title" required placeholder="Study task"><label>Optional study time<input name="time" type="time"></label><button>Add task</button></form>'+d.tasks.map((t,i)=>'<p><input style="width:auto" type="checkbox" '+(t.done?'checked':'')+' onchange="d.tasks['+i+'].done=this.checked;save()">'+esc(t.title)+'</p>').join('')+'</article>';if(page==='Library')h='<article><h2>Reference library</h2>'+(d.refs.length?d.refs.map(r=>'<div class="book">'+esc(r.title)+'<p>'+esc(r.edition)+'</p></div><p>'+esc(r.chapter)+'</p>').join(''):'No references added.')+'</article>';if(page==='Mock Exams')h='<article><h2>Shared mock exams</h2><p>Online timing, grading and private rank require the independent backend. Not enabled.</p></article>';if(page==='Admin')h='<article><h2>Demo reference manager</h2><form id="ref"><input name="title" required placeholder="Reference title"><input name="edition" placeholder="Edition / year"><label>Optional official cover image<input name="cover" type="url" placeholder="HTTPS cover image URL"></label><label>Total pages (optional)<input name="pages" type="number" min="1"></label><input name="pdf" type="url" placeholder="HTTPS PDF URL"><input name="chapter" placeholder="Chapter"><button>Add reference</button></form></article><article><h2>Demo question editor</h2><form id="question"><select name="chapter">'+chapters.map(c=>'<option>'+c+'</option>').join('')+'</select><input name="topic" required placeholder="Topic"><textarea name="stem" required placeholder="Question"></textarea>'+[0,1,2,3].map(i=>'<input required name="o'+i+'" placeholder="Option '+(i+1)+'"><input required name="r'+i+'" placeholder="Rationale '+(i+1)+'">').join('')+'<select name="correct">'+[0,1,2,3].map(i=>'<option value="'+i+'">Correct option '+(i+1)+'</option>').join('')+'</select><textarea name="explanation" required placeholder="Detailed explanation"></textarea><label>Optional explanation image (HTTPS)<input name="visual" type="url"></label><input name="objective" required placeholder="Educational objective"><input name="reference" required placeholder="Reference and page"><select name="difficulty"><option>Easy</option><option>Medium</option><option>Hard</option></select><label><input style="width:auto" type="checkbox" required> Teacher verified (demo)</label><button>Save local question</button></form></article>';if(page==='Question Bank'){let q=d.questions[idx];h='<article><h2>Tutor practice</h2>'+(!q?'No approved local questions. Add a demo question in Admin.':'<p>'+esc(q.chapter)+' / '+esc(q.topic)+'</p><h3>'+esc(q.stem)+'</h3>'+[0,1,2,3].map(i=>'<p><button '+(answered?'disabled':'')+' onclick="answer('+i+')">'+esc(q['o'+i])+'</button></p>').join('')+(answered?'<p>Correct answer: '+esc(q['o'+q.correct])+'</p><p>'+esc(q.explanation)+'</p>'+[0,1,2,3].map(i=>'<p>'+esc(q['o'+i])+': '+esc(q['r'+i])+'</p>').join('')+'<p>Objective: '+esc(q.objective)+'</p><p>Reference: '+esc(q.reference)+'</p><button onclick="idx=(idx+1)%d.questions.length;answered=false;render()">Next</button>':''))+'</article>'}if(page==='Focus Room')h=focusView();if(page==='Achievements')h=achievementView();if(page==='Library')h=shelfView();if(page==='My Learning')h=learningView();if(page==='Announcements')h=announcementView();if(page==='Settings')h=settingsView();if(page==='Admin')h+=managementView();if(page==='Question Bank')h=practiceView();if(page==='Dashboard')h=studioDashboard();for(const b of $('#nav').children)b.classList.toggle('active',b.textContent===page);if(page==='Flashcards')h=cardsView();if(page==='Reports')h=reportsView();if(page==='Mock Exams')h=examView();$('#view').innerHTML=h;for(const [id,k] of [['task','tasks'],['ref','refs'],['question','questions']]){let f=$('#'+id);if(f)f.onsubmit=e=>{e.preventDefault();d[k].push(Object.fromEntries(new FormData(f)));save();render()}}bindLearning();if($('#practiceform'))$('#practiceform').onsubmit=e=>{e.preventDefault();let f=new FormData(e.target);let pool=d.questions.map((q,i)=>({q,i})).filter(({q,i})=>(!f.get('chapter')||q.chapter===f.get('chapter'))&&(!f.get('difficulty')||q.difficulty===f.get('difficulty'))&&(f.get('filter')!=='marked'||q.marked)&&(f.get('filter')!=='unused'||!q.used)&&(f.get('filter')!=='incorrect'||q.lastCorrect===false));if(!pool.length){alert('No matching questions');return}session={ids:pool.slice(0,Number(f.get('count'))).map(x=>x.i),pos:0};idx=session.ids[0];answered=false;render()};if($('#cardform'))$('#cardform').onsubmit=e=>{e.preventDefault();d.cards.push({...Object.fromEntries(new FormData(e.target)),due:0,interval:0});save();render()};if($('#examform'))$('#examform').onsubmit=e=>{e.preventDefault();let f=new FormData(e.target),pool=d.questions.filter(q=>!f.get('source')||q.reference===f.get('source'));let n=Number(f.get('count'));if(pool.length<n){alert('Not enough questions');return}exam={qs:pool.slice(0,n),answers:{},end:Date.now()+Number(f.get('minutes'))*60000,done:false};render()};if($('#timer'))$('#timer').onclick=()=>{active=!active;render()}}function answer(i){if(answered)return;let q=d.questions[idx];d.attempts.push({date:new Date().toISOString(),chapter:q.chapter,topic:q.topic,correct:i===Number(q.correct)});q.used=true;q.lastCorrect=i===Number(q.correct);selected=i;answered=true;save();render()}setInterval(()=>{if(active&&!document.hidden)seconds++;if($('#clock'))$('#clock').textContent=seconds},1000);if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js?v=12',{updateViaCache:'none'}).catch(()=>{});
+'use strict';
+const questionFields = ['marked', 'used', 'lastCorrect', 'note', 'highlight'];
+let publishedBank = window.Academy.bank.initial;
+let nextBank = null;
+
+function hydrateQuestions() {
+  const personal = d.questionState ?? {};
+  d.questions = publishedBank.map(question => ({...question, ...questionProgress(personal[question.id])}));
+}
+
+function questionProgress(question) {
+  const state = {};
+  for (const field of questionFields) {
+    if (question && Object.hasOwn(question, field)) state[field] = question[field];
+  }
+  return state;
+}
+
+function personalWorkspace() {
+  const state = {...d.questionState};
+  for (const question of d.questions) {
+    const progress = questionProgress(question);
+    if (Object.keys(progress).length) state[question.id] = progress;
+    else delete state[question.id];
+  }
+  d.questionState = state;
+  return {...d, questions: [], questionState: state};
+}
+
+function setPublishedQuestions(bank) {
+  nextBank = bank;
+  if (!session && (!exam || exam.done)) {
+    render();
+  }
+}
+
+function questionImages(q) {
+  if (!q.images?.length) return '';
+  return '<details class="question-source"><summary>Original question and diagrams</summary>' +
+    q.images.map(image => '<img class="question-source-image" loading="lazy" alt="' +
+      esc(image.path || 'Original question') + '" src="' + esc(image.src) + '">').join('') + '</details>';
+}
+
+function questionOptions(q) {
+  return [0, 1, 2, 3].filter(index => q['o' + index]);
+}
+
+function practiceFilters() {
+  const topics = [...new Set(d.questions.map(q => q.topic).filter(Boolean))];
+  const years = [...new Set(d.questions.map(q => q.year).filter(Boolean))].sort().reverse();
+  const select = (label, name, values) => '<label>' + label + '<select name="' + name +
+    '"><option value="">All</option>' + values.map(v => '<option>' + esc(v) + '</option>').join('') + '</select></label>';
+  return '<p>' + d.questions.length + ' published questions</p><label>Search questions<input name="query" type="search"></label>' +
+    select('Lesson', 'topic', topics) + select('Exam year', 'year', years) +
+    select('Question type', 'type', ['Multiple choice', 'Written response']);
+}
+
+function matchesPractice(q, f) {
+  const terms = String(f.get('query') || '').normalize('NFKC').toLowerCase().trim().split(/\s+/);
+  const search = [q.stem, q.original, q.number, q.topic, q.reference].join(' ').normalize('NFKC').toLowerCase();
+  return (!f.get('topic') || q.topic === f.get('topic')) && (!f.get('year') || q.year === f.get('year')) &&
+    (!f.get('type') || q.written === (f.get('type') === 'Written response')) && terms.every(term => search.includes(term));
+}
+
+function writtenPractice(q) {
+  return '<details><summary>Reveal source answer</summary><p class="written-answer">' +
+    esc(q.sourceAnswer || 'Answer not provided') + '</p>' +
+    (q.explanation ? '<p>' + esc(q.explanation) + '</p>' : '') +
+    '<p>Reference: ' + esc(q.reference) + '</p></details>';
+}
+
+function reviewWritten() {
+  const q = d.questions[idx];
+  if (!q?.written) return;
+  q.used = true;
+  answered = true;
+  save();
+  render();
+}
+
+const $=s=>document.querySelector(s),key='academy-demo-v1'+(window.ACADEMY_USER_ID?':'+window.ACADEMY_USER_ID:'');let d;try{d=JSON.parse(localStorage.getItem(key))||{}}catch{d={}};for(const k of ['tasks','refs','questions','attempts','exams'])d[k]??=[];const save=()=>{if(typeof identifyWorkspaceRows==='function')identifyWorkspaceRows();localStorage.setItem(key,JSON.stringify(personalWorkspace()));window.dispatchEvent(new Event('academy-workspace-saved'))};const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const chapters=['Transition Elements','Chemical Analysis','Chemical Equilibrium','Electrochemistry','Organic Chemistry'];d.focus??=[];d.cards??=[];d.lessons??=[];d.announcements??=[];d.preferences??={dark:true};let exam=null;let session=null,selected=null;let page='Dashboard',idx=0,answered=false,seconds=0,active=false;const pages=['Dashboard','Question Bank','Mock Exams','Library','Focus Room','Achievements','Study Planner','Flashcards','Reports','My Learning','Announcements','Settings'];for(const p of pages){let b=document.createElement('button');b.textContent=p;b.onclick=()=>navigate(p);$('#nav').append(b)}function render(){let h='';if(page==='Dashboard')h='<article><h2>Study overview</h2><p>Questions answered: '+d.attempts.length+'</p><p>Accuracy: '+(d.attempts.length?Math.round(100*d.attempts.filter(x=>x.correct).length/d.attempts.length)+'%':'Not available')+'</p><p>Study time: <span id="clock">'+seconds+'</span> s</p><button id="timer">'+(active?'Pause':'Start')+'</button></article>'+chapters.map(c=>{let a=d.attempts.filter(x=>x.chapter===c);return '<article>'+esc(c)+'<p>'+a.length+' attempts · '+(a.length?Math.round(100*a.filter(x=>x.correct).length/a.length)+'% accuracy':'No evidence yet')+'</p></article>'}).join('');if(page==='Study Planner')h='<article><h2>To-do list</h2><form id="task"><input name="title" required placeholder="Study task"><label>Optional study time<input name="time" type="time"></label><button>Add task</button></form>'+d.tasks.map((t,i)=>'<p><input style="width:auto" type="checkbox" '+(t.done?'checked':'')+' onchange="d.tasks['+i+'].done=this.checked;save()">'+esc(t.title)+'</p>').join('')+'</article>';if(page==='Library')h='<article><h2>Reference library</h2>'+(d.refs.length?d.refs.map(r=>'<div class="book">'+esc(r.title)+'<p>'+esc(r.edition)+'</p></div><p>'+esc(r.chapter)+'</p>').join(''):'No references added.')+'</article>';if(page==='Mock Exams')h='<article><h2>Shared mock exams</h2><p>Online timing, grading and private rank require the independent backend. Not enabled.</p></article>';if(page==='Admin')h='<article><h2>Demo reference manager</h2><form id="ref"><input name="title" required placeholder="Reference title"><input name="edition" placeholder="Edition / year"><label>Optional official cover image<input name="cover" type="url" placeholder="HTTPS cover image URL"></label><label>Total pages (optional)<input name="pages" type="number" min="1"></label><input name="pdf" type="url" placeholder="HTTPS PDF URL"><input name="chapter" placeholder="Chapter"><button>Add reference</button></form></article><article><h2>Demo question editor</h2><form id="question"><select name="chapter">'+chapters.map(c=>'<option>'+c+'</option>').join('')+'</select><input name="topic" required placeholder="Topic"><textarea name="stem" required placeholder="Question"></textarea>'+[0,1,2,3].map(i=>'<input required name="o'+i+'" placeholder="Option '+(i+1)+'"><input required name="r'+i+'" placeholder="Rationale '+(i+1)+'">').join('')+'<select name="correct">'+[0,1,2,3].map(i=>'<option value="'+i+'">Correct option '+(i+1)+'</option>').join('')+'</select><textarea name="explanation" required placeholder="Detailed explanation"></textarea><label>Optional explanation image (HTTPS)<input name="visual" type="url"></label><input name="objective" required placeholder="Educational objective"><input name="reference" required placeholder="Reference and page"><select name="difficulty"><option>Easy</option><option>Medium</option><option>Hard</option></select><label><input style="width:auto" type="checkbox" required> Teacher verified (demo)</label><button>Save local question</button></form></article>';if(page==='Question Bank'){let q=d.questions[idx];h='<article><h2>Tutor practice</h2>'+(!q?'No published questions are available.':'<p>'+esc(q.chapter)+' / '+esc(q.topic)+'</p><h3>'+esc(q.stem)+'</h3>'+[0,1,2,3].map(i=>'<p><button '+(answered?'disabled':'')+' onclick="answer('+i+')">'+esc(q['o'+i])+'</button></p>').join('')+(answered?'<p>Correct answer: '+esc(q['o'+q.correct])+'</p><p>'+esc(q.explanation)+'</p>'+[0,1,2,3].map(i=>'<p>'+esc(q['o'+i])+': '+esc(q['r'+i])+'</p>').join('')+'<p>Objective: '+esc(q.objective)+'</p><p>Reference: '+esc(q.reference)+'</p><button onclick="idx=(idx+1)%d.questions.length;answered=false;render()">Next</button>':''))+'</article>'}if(page==='Focus Room')h=focusView();if(page==='Achievements')h=achievementView();if(page==='Library')h=shelfView();if(page==='My Learning')h=learningView();if(page==='Announcements')h=announcementView();if(page==='Settings')h=settingsView();if(page==='Admin')h+=managementView();if(page==='Question Bank')h=practiceView();if(page==='Dashboard')h=studioDashboard();for(const b of $('#nav').children)b.classList.toggle('active',b.textContent===page);if(page==='Flashcards')h=cardsView();if(page==='Reports')h=reportsView();if(page==='Mock Exams')h=examView();$('#view').innerHTML=h;for(const [id,k] of [['task','tasks'],['ref','refs'],['question','questions']]){let f=$('#'+id);if(f)f.onsubmit=e=>{e.preventDefault();d[k].push(Object.fromEntries(new FormData(f)));save();render()}}bindLearning();if($('#practiceform'))$('#practiceform').onsubmit=e=>{e.preventDefault();let f=new FormData(e.target);let pool=d.questions.map((q,i)=>({q,i})).filter(({q,i})=>(!f.get('chapter')||q.chapter===f.get('chapter'))&&(!f.get('difficulty')||q.difficulty===f.get('difficulty'))&&(f.get('filter')!=='marked'||q.marked)&&(f.get('filter')!=='unused'||!q.used)&&(f.get('filter')!=='incorrect'||q.lastCorrect===false)&&matchesPractice(q,f));if(!pool.length){alert('No matching questions');return}session={ids:pool.slice(0,Number(f.get('count'))).map(x=>x.i),pos:0};idx=session.ids[0];answered=false;render()};if($('#cardform'))$('#cardform').onsubmit=e=>{e.preventDefault();d.cards.push({...Object.fromEntries(new FormData(e.target)),due:0,interval:0});save();render()};if($('#examform'))$('#examform').onsubmit=e=>{e.preventDefault();let f=new FormData(e.target),pool=d.questions.filter(q=>!q.written&&(!f.get('source')||q.reference===f.get('source')));let n=Number(f.get('count'));if(pool.length<n){alert('Not enough questions');return}exam={qs:pool.slice(0,n),answers:{},end:Date.now()+Number(f.get('minutes'))*60000,done:false};render()};if($('#timer'))$('#timer').onclick=()=>{active=!active;render()}}function answer(i){if(answered)return;let q=d.questions[idx];d.attempts.push({date:new Date().toISOString(),chapter:q.chapter,topic:q.topic,correct:i===Number(q.correct)});q.used=true;q.lastCorrect=i===Number(q.correct);selected=i;answered=true;save();render()}setInterval(()=>{if(active&&!document.hidden)seconds++;if($('#clock'))$('#clock').textContent=seconds},1000);if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js?v=50',{updateViaCache:'none'}).catch(()=>{});
 function cardsView(){return '<article><h2>Flashcards · local review</h2><form id="cardform"><input name="front" required placeholder="Question"><textarea name="back" required placeholder="Answer"></textarea><button>Add card</button></form></article>'+d.cards.map((c,i)=>c.due>Date.now()?'':'<article><details><summary>'+esc(c.front)+'</summary><p>'+esc(c.back)+'</p><button onclick="rateCard('+i+',false)">Again</button> <button onclick="rateCard('+i+',true)">Know it</button></details></article>').join('')}
 function rateCard(i,known){let c=d.cards[i];c.interval=known?Math.max(1,c.interval*2):0;c.due=Date.now()+(known?c.interval*86400000:600000);save();render()}
 function reportsView(){let n=d.attempts.length,correct=d.attempts.filter(a=>a.correct).length;let topics=[...new Set(d.attempts.map(a=>a.chapter+' / '+a.topic))].map(t=>{let a=d.attempts.filter(x=>x.chapter+' / '+x.topic===t);return {t,n:a.length,p:Math.round(100*a.filter(x=>x.correct).length/a.length)}}).sort((a,b)=>a.p-b.p);return '<article><h2>Topic analysis</h2>'+topics.map(t=>'<p>'+esc(t.t)+' — '+t.p+'% ('+t.n+' attempts)'+(t.n<5?' · limited evidence':'')+'</p>').join('')+'<h3>Suggested review</h3><p>'+esc(topics.filter(t=>t.p<80).slice(0,3).map(t=>t.t).join(', ')||'No recommendation yet')+'</p><h3>Parent report · editable demo</h3><textarea rows="6" dir="auto">عدد المحاولات: '+n+'، نسبة الإجابات الصحيحة: '+(n?Math.round(correct/n*100)+'%':'غير متاحة')+'. الموضوعات المقترح مراجعتها: '+esc(topics.filter(t=>t.p<80).slice(0,3).map(t=>t.t).join('، ')||'لا توجد بيانات كافية')+'</textarea></article>'}
-function examView(){if(!exam)return '<article><h2>Local mock exam</h2><p>Practice only. No shared rank or secure server timing.</p><form id="examform"><label>Reference</label><select name="source"><option value="">All references</option>'+[...new Set(d.questions.map(q=>q.reference))].map(r=>'<option>'+esc(r)+'</option>').join('')+'</select><label>Question count</label><input name="count" type="number" min="1" max="100" value="5" required><label>Minutes</label><input name="minutes" type="number" min="1" max="180" value="10" required><button>Start practice exam</button></form></article>';if(exam.done)return '<article><h2>Result: '+exam.score+'/'+exam.qs.length+' ('+Math.round(100*exam.score/exam.qs.length)+'%)</h2><p>Private cohort rank unavailable in local demo.</p>'+exam.qs.map((q,i)=>'<h3>'+esc(q.stem)+'</h3><p>Your answer: '+esc(q['o'+exam.answers[i]]||'Unanswered')+'</p><p>Correct: '+esc(q['o'+q.correct])+'</p><p>'+esc(q.explanation)+'</p>').join('')+'<button onclick="exam=null;render()">New exam</button></article>';return '<article><h2>Exam mode</h2><p id="remaining"></p>'+exam.qs.map((q,i)=>'<h3>'+esc(q.stem)+'</h3>'+[0,1,2,3].map(j=>'<label><input style="width:auto" type="radio" name="exam'+i+'" '+(exam.answers[i]===j?'checked':'')+' onchange="exam.answers['+i+']='+j+'">'+esc(q['o'+j])+'</label>').join('')).join('')+'<button onclick="finishExam()">Submit</button></article>'}
+function examView(){if(!exam)return '<article><h2>Local mock exam</h2><p>Practice only. No shared rank or secure server timing.</p><form id="examform"><label>Reference</label><select name="source"><option value="">All references</option>'+[...new Set(d.questions.filter(q=>!q.written).map(q=>q.reference))].map(r=>'<option>'+esc(r)+'</option>').join('')+'</select><label>Question count</label><input name="count" type="number" min="1" max="100" value="5" required><label>Minutes</label><input name="minutes" type="number" min="1" max="180" value="10" required><button>Start practice exam</button></form></article>';if(exam.done)return '<article><h2>Result: '+exam.score+'/'+exam.qs.length+' ('+Math.round(100*exam.score/exam.qs.length)+'%)</h2><p>Private cohort rank unavailable in local demo.</p>'+exam.qs.map((q,i)=>'<h3>'+esc(q.stem)+'</h3><p>Your answer: '+esc(q['o'+exam.answers[i]]||'Unanswered')+'</p><p>Correct: '+esc(q['o'+q.correct])+'</p><p>'+esc(q.explanation)+'</p>').join('')+'<button onclick="exam=null;render()">New exam</button></article>';return '<article><h2>Exam mode</h2><p id="remaining"></p>'+exam.qs.map((q,i)=>'<h3>'+esc(q.stem)+'</h3>'+questionImages(q)+questionOptions(q).map(j=>'<label><input style="width:auto" type="radio" name="exam'+i+'" '+(exam.answers[i]===j?'checked':'')+' onchange="setExamAnswer('+i+','+j+')">'+esc(q['o'+j])+'</label>').join('')).join('')+'<button id="exam-submit" onclick="finishExam()">Submit</button></article>'}
 function finishExam(){if(!exam||exam.done)return;exam.done=true;exam.score=exam.qs.filter((q,i)=>Number(q.correct)===exam.answers[i]).length;d.exams.push({score:exam.score,total:exam.qs.length});save();if(page==='Mock Exams')render()}
-setInterval(()=>{if(exam&&!exam.done){let t=Math.max(0,Math.ceil((exam.end-Date.now())/1000));if($('#remaining'))$('#remaining').textContent=Math.floor(t/60)+':'+String(t%60).padStart(2,'0');if(!t)finishExam()}},250);
-function navigate(p){if(page==='Focus Room'&&p!=='Focus Room'&&typeof stopAmbient==='function')stopAmbient();page=p;render()}function dashboardView(){let n=d.attempts.length,a=n?Math.round(100*d.attempts.filter(x=>x.correct).length/n):0;return '<article class="hero"><small style="color:#c6d9ff">YOUR LEARNING SPACE</small><h2>Ready to master chemistry?</h2><p>Practice, review and track your progress.</p><button onclick="navigate(\'Question Bank\')">Start practice →</button> <button onclick="navigate(\'Mock Exams\')">Mock exam</button></article><div class="metrics"><div class="metric"><small>Answered</small><strong>'+n+'</strong></div><div class="metric"><small>Accuracy</small><strong>'+(n?a+'%':'—')+'</strong></div><div class="metric"><small>Study time</small><strong><span id="clock">'+seconds+'</span>s</strong><button id="timer">'+(active?'Pause':'Start')+'</button></div></div><h2>Chapter mastery</h2><div class="chapter-grid">'+chapters.map(c=>{let rows=d.attempts.filter(x=>x.chapter===c),p=rows.length?Math.round(100*rows.filter(x=>x.correct).length/rows.length):0;return '<article><strong>'+esc(c)+'</strong><p>'+ (rows.length?p+'% accuracy':'Not started')+'</p><div class="track"><span style="width:'+p+'%"></span></div><p><small>'+rows.length+' attempts</small></p><button onclick="practiceChapter('+chapters.indexOf(c)+')">Practice chapter</button></article>'}).join('')+'</div><article style="margin-top:16px"><h2>Next steps</h2><button onclick="navigate(\'Study Planner\')">Study planner</button> <button onclick="navigate(\'Flashcards\')">Review flashcards</button> <button onclick="navigate(\'Reports\')">Performance report</button></article>'}function practiceChapter(i){const iChapter=i;let j=d.questions.findIndex(q=>q.chapter===chapters[i]);if(j<0){alert('No approved questions in this chapter yet.');return}session={ids:d.questions.map((q,i)=>q.chapter===chapters[iChapter]?i:-1).filter(i=>i>=0),pos:0};idx=j;answered=false;navigate('Question Bank')}
-function practiceView(){if(!session)return '<article class="hero"><h2>Create a practice session</h2><p>Choose your focus and build a personalized tutor session.</p></article><article><form id="practiceform"><label>Chapter</label><select name="chapter"><option value="">All chapters</option>'+chapters.map(c=>'<option>'+esc(c)+'</option>').join('')+'</select><label>Difficulty</label><select name="difficulty"><option value="">All levels</option><option>Easy</option><option>Medium</option><option>Hard</option></select><label>Question status</label><select name="filter"><option value="all">All questions</option><option value="unused">Unused</option><option value="incorrect">Incorrect</option><option value="marked">Marked</option></select><label>Number of questions</label><input name="count" type="number" min="1" max="100" value="10" required><button>Start tutor session</button></form></article>';let q=d.questions[idx];if(!q)return '<article>No question available. <button onclick="session=null;render()">Back</button></article>';return '<article><div class="session-head"><small>QUESTION '+(session.pos+1)+' OF '+session.ids.length+'</small><button onclick="session=null;render()">Exit</button></div><div class="track"><span style="width:'+100*(session.pos+1)/session.ids.length+'%"></span></div><p><small>'+esc(q.chapter)+' · '+esc(q.topic)+' · '+esc(q.difficulty)+'</small></p><button onclick="toggleMark()">'+(q.marked?'★ Marked':'☆ Mark question')+'</button><h2>'+esc(q.stem)+'</h2>'+[0,1,2,3].map(i=>'<button class="option '+(answered?(i===Number(q.correct)?'right':i===selected?'wrong':''):'')+'" '+(answered?'disabled':'')+' onclick="answer('+i+')"><b>'+String.fromCharCode(65+i)+'</b> '+esc(q['o'+i])+'</button>').join('')+'</article>'+(answered?'<article><h2>'+(selected===Number(q.correct)?'Correct!':'Review this concept')+'</h2><p>'+esc(q.explanation)+'</p>'+[0,1,2,3].map(i=>'<details><summary>'+esc(q['o'+i])+'</summary><p>'+esc(q['r'+i])+'</p></details>').join('')+'<h3>Educational objective</h3><p>'+esc(q.objective)+'</p><small>Reference: '+esc(q.reference)+'</small></article>':'')+'<article><label>Personal note</label><textarea onchange="d.questions[idx].note=this.value;save()">'+esc(q.note||'')+'</textarea><button onclick="nextPractice()" '+(!answered?'disabled':'')+'>'+(session.pos+1===session.ids.length?'Finish session':'Next question')+'</button></article>'}
+function updateExamClock() {
+  if (!exam || exam.done) return;
+  const secondsLeft = Math.max(0, Math.ceil((exam.end - Date.now()) / 1000));
+  const remaining = $('#remaining');
+  if (remaining) remaining.textContent = Math.floor(secondsLeft / 60) + ':' + String(secondsLeft % 60).padStart(2, '0');
+  if (secondsLeft === 0) finishExam();
+}
+setInterval(updateExamClock, 250);
+window.addEventListener('pageshow', updateExamClock);
+window.addEventListener('focus', updateExamClock);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) updateExamClock(); });
+function navigate(p){if(p==='Admin')return;if(page==='Focus Room'&&p!=='Focus Room'&&typeof stopAmbient==='function')stopAmbient();page=p;render()}function dashboardView(){let n=d.attempts.length,a=n?Math.round(100*d.attempts.filter(x=>x.correct).length/n):0;return '<article class="hero"><small style="color:#c6d9ff">YOUR LEARNING SPACE</small><h2>Ready to master chemistry?</h2><p>Practice, review and track your progress.</p><button onclick="navigate(\'Question Bank\')">Start practice →</button> <button onclick="navigate(\'Mock Exams\')">Mock exam</button></article><div class="metrics"><div class="metric"><small>Answered</small><strong>'+n+'</strong></div><div class="metric"><small>Accuracy</small><strong>'+(n?a+'%':'—')+'</strong></div><div class="metric"><small>Study time</small><strong><span id="clock">'+seconds+'</span>s</strong><button id="timer">'+(active?'Pause':'Start')+'</button></div></div><h2>Chapter mastery</h2><div class="chapter-grid">'+chapters.map(c=>{let rows=d.attempts.filter(x=>x.chapter===c),p=rows.length?Math.round(100*rows.filter(x=>x.correct).length/rows.length):0;return '<article><strong>'+esc(c)+'</strong><p>'+ (rows.length?p+'% accuracy':'Not started')+'</p><div class="track"><span style="width:'+p+'%"></span></div><p><small>'+rows.length+' attempts</small></p><button onclick="practiceChapter('+chapters.indexOf(c)+')">Practice chapter</button></article>'}).join('')+'</div><article style="margin-top:16px"><h2>Next steps</h2><button onclick="navigate(\'Study Planner\')">Study planner</button> <button onclick="navigate(\'Flashcards\')">Review flashcards</button> <button onclick="navigate(\'Reports\')">Performance report</button></article>'}function practiceChapter(i){const iChapter=i;let j=d.questions.findIndex(q=>q.chapter===chapters[i]);if(j<0){alert('No approved questions in this chapter yet.');return}session={ids:d.questions.map((q,i)=>q.chapter===chapters[iChapter]?i:-1).filter(i=>i>=0),pos:0};idx=j;answered=false;navigate('Question Bank')}
+function practiceView(){if(!session)return '<article class="hero"><h2>Create a practice session</h2><p>Choose your focus and build a personalized tutor session.</p></article><article><form id="practiceform"><label>Chapter</label><select name="chapter"><option value="">All chapters</option>'+chapters.map(c=>'<option>'+esc(c)+'</option>').join('')+'</select><label>Difficulty</label><select name="difficulty"><option value="">All levels</option><option>Easy</option><option>Medium</option><option>Hard</option></select><label>Question status</label><select name="filter"><option value="all">All questions</option><option value="unused">Unused</option><option value="incorrect">Incorrect</option><option value="marked">Marked</option></select><label>Number of questions</label><input name="count" type="number" min="1" max="100" value="10" required><button>Start tutor session</button></form></article>';let q=d.questions[idx];if(!q)return '<article>No question available. <button onclick="session=null;render()">Back</button></article>';return '<article><div class="session-head"><small>QUESTION '+(session.pos+1)+' OF '+session.ids.length+'</small><button onclick="session=null;render()">Exit</button></div><div class="track"><span style="width:'+100*(session.pos+1)/session.ids.length+'%"></span></div><p><small>'+esc(q.chapter)+' · '+esc(q.topic)+' · '+esc(q.difficulty)+'</small></p><button onclick="toggleMark()">'+(q.marked?'★ Marked':'☆ Mark question')+'</button><h2>'+esc(q.stem)+'</h2>'+[0,1,2,3].map(i=>'<button class="option '+(answered?(i===Number(q.correct)?'right':i===selected?'wrong':''):'')+'" '+(answered?'disabled':'')+' onclick="answer('+i+')"><b>'+String.fromCharCode(65+i)+'</b> '+esc(q['o'+i])+'</button>').join('')+'</article>'+(answered?'<article><h2>'+(selected===Number(q.correct)?'Correct!':'Review this concept')+'</h2><p>'+esc(q.explanation)+'</p>'+questionOptions(q).filter(i=>q['r'+i]).map(i=>'<details><summary>'+esc(q['o'+i])+'</summary><p>'+esc(q['r'+i])+'</p></details>').join('')+'<h3'+(q.objective?'':' hidden')+'>Educational objective</h3><p '+(q.objective?'':'hidden')+'>'+esc(q.objective)+'</p><small>Reference: '+esc(q.reference)+'</small></article>':'')+'<article><label>Personal note</label><textarea onchange="d.questions[idx].note=this.value;save()">'+esc(q.note||'')+'</textarea><button onclick="nextPractice()" '+(!answered?'disabled':'')+'>'+(session.pos+1===session.ids.length?'Finish session':'Next question')+'</button></article>'}
 function toggleMark(){d.questions[idx].marked=!d.questions[idx].marked;save();render()}function nextPractice(){if(!answered)return;if(++session.pos>=session.ids.length){session=null;answered=false;navigate('Reports');return}idx=session.ids[session.pos];answered=false;selected=null;render()}
 
 function learningView(){return '<article class="hero"><h2>My Learning</h2><p>Follow your chapter roadmap.</p></article>'+chapters.map(c=>'<article><h2>'+esc(c)+'</h2>'+d.lessons.filter(l=>l.chapter===c).map(l=>{let i=d.lessons.indexOf(l);return '<details><summary>'+esc(l.title)+' · '+(l.complete?'Completed':'In progress')+'</summary><p>'+esc(l.description)+'</p>'+safeMedia(l.video,'video')+safeMedia(l.pdf,'pdf')+'<p><button onclick="completeLesson('+i+')">'+(l.complete?'Mark incomplete':'Mark completed')+'</button></p><button onclick="practiceChapter('+chapters.indexOf(c)+')">Practice chapter</button></details>'}).join('')+(d.lessons.some(l=>l.chapter===c)?'':'<small>No lessons published in this demo.</small>')+'</article>').join('')}
 function safeMedia(value,type){try{let u=new URL(value);if(u.protocol!=='https:')return '';return type==='video'?'<video controls preload="metadata" playsinline style="width:100%" src="'+esc(u.href)+'"></video>':'<p><a target="_blank" rel="noopener noreferrer" href="'+esc(u.href)+'">Open PDF</a></p>'}catch{return ''}}
 function completeLesson(i){d.lessons[i].complete=!d.lessons[i].complete;save();render()}
 function announcementView(){return '<article><h2>Announcements</h2>'+(d.announcements.map(a=>'<h3>'+esc(a.title)+'</h3><p>'+esc(a.body)+'</p>').join('')||'No announcements yet.')+'</article>'}
-function settingsView(){return '<article><h2>Appearance</h2><label><input id="darkmode" type="checkbox" style="width:auto" '+(d.preferences.dark?'checked':'')+'> Dark mode</label><h2>Local backup</h2><button onclick="exportDemo()">Export demo data</button><p><small>Never enter real student data in this preview.</small></p></article>'}
-function exportDemo(){let u=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}));let a=document.createElement('a');a.href=u;a.download='academy-demo-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+function settingsView(){return '<article><h2>Appearance</h2><button type="button" class="secondary" onclick="document.getElementById(\'welcome\').showModal()">Academy welcome</button><label><input id="darkmode" type="checkbox" style="width:auto" '+(d.preferences.dark?'checked':'')+'> Dark mode</label><h2>Local backup</h2><button onclick="exportDemo()">Export demo data</button><p><small>Never enter real student data in this preview.</small></p></article>'}
+function exportDemo(){let u=URL.createObjectURL(new Blob([JSON.stringify(personalWorkspace(),null,2)],{type:'application/json'}));let a=document.createElement('a');a.href=u;a.download='academy-demo-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
 function managementView(){return '<article><h2>Lesson manager · local demo</h2><form id="lessonform"><select name="chapter">'+chapters.map(c=>'<option>'+esc(c)+'</option>').join('')+'</select><input name="title" required placeholder="Lesson title"><input name="topic" placeholder="Topic"><textarea name="summary" placeholder="Teacher-written summary"></textarea><textarea name="description" placeholder="Lesson description"></textarea><input name="video" type="url" placeholder="HTTPS direct video URL"><input name="pdf" type="url" placeholder="HTTPS PDF URL"><button>Add lesson</button></form></article><article><h2>Announcements</h2><form id="announceform"><input name="title" required placeholder="Title"><textarea name="body" required placeholder="Message"></textarea><button>Publish locally</button></form></article>'}
 function bindLearning(){document.body.classList.toggle('dark',d.preferences.dark);for(let [id,k] of [['lessonform','lessons'],['announceform','announcements']]){let f=$('#'+id);if(f)f.onsubmit=e=>{e.preventDefault();d[k].push(Object.fromEntries(new FormData(f)));save();render()}}let b=$('#darkmode');if(b)b.onchange=()=>{d.preferences.dark=b.checked;save();render()}}
 
@@ -52,7 +142,7 @@ function streak(){let days=new Set(d.readingDays),n=0,x=new Date();if(!days.has(
 function readingPage(i,v){let x=d.refs[i],p=Math.max(1,Math.floor(Number(v)||1));if(Number(x.pages)>0)p=Math.min(p,Number(x.pages));if(p!==Number(x.page||1)){x.page=p;x.lastRead=new Date().toISOString();if(!d.readingDays.includes(todayKey()))d.readingDays.push(todayKey());save()}render()}
 function coverMarkup(x){let cover='';try{let u=new URL(x.cover);if(u.protocol==='https:')cover='<img class="official-cover" src="'+esc(u.href)+'" alt="'+esc(x.title)+' cover" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">'}catch{}return '<div class="book tone-'+(x.i%5)+'"><small>CHEMISTRY ACADEMY</small><strong>'+esc(x.title)+'</strong><img class="book-decoration" src="art/badge-'+(4+x.i%5)+'.svg" alt=""><p>'+esc(x.edition)+'</p>'+cover+'</div>'}
 
-function shelfView(){let r=d.refs,reading=r.filter(x=>Number(x.page)>1),fav=r.filter(x=>x.favorite);let show=r.map((x,i)=>({...x,i})).filter(x=>(libraryFilter!=='saved'||x.favorite)&&[x.title,x.chapter,x.edition].join(' ').toLowerCase().includes(libraryQuery.toLowerCase()));return titleBlock('Virtual Bookshelf','Your personal chemistry reading space.')+'<div class="metrics library-metrics"><div class="metric"><small>Reading streak</small><strong>'+streak()+' days</strong></div><div class="metric"><small>Study materials</small><strong>'+r.length+'</strong></div><div class="metric"><small>Currently reading</small><strong>'+reading.length+'</strong></div><div class="metric"><small>Saved books</small><strong>'+fav.length+'</strong></div></div><article><div class="section-head"><h2>Reference library</h2><button class="link-button" onclick="navigate(\'Admin\')">+ Add reference</button></div><div class="library-controls"><button class="'+(libraryFilter==='all'?'':'secondary')+'" onclick="libraryFilter=\'all\';render()">All materials</button><button class="'+(libraryFilter==='saved'?'':'secondary')+'" onclick="libraryFilter=\'saved\';render()">★ Saved</button><input id="book-search" placeholder="Search books, chapters…" value="'+esc(libraryQuery)+'" oninput="libraryQuery=this.value;render();let e=document.getElementById(\'book-search\');e.focus();e.setSelectionRange(e.value.length,e.value.length)"></div><div class="shelf">'+show.map((x,i)=>'<div class="book-entry">'+coverMarkup(x)+'<h3>'+esc(x.title)+'</h3><small>'+esc(x.chapter)+'</small><button class="secondary" onclick="favoriteBook('+x.i+')">'+(x.favorite?'★ Saved':'☆ Save')+'</button>'+safeMedia(x.pdf,'pdf')+'<label>Last page<input type="number" min="1" value="'+Math.max(1,Number(x.page)||1)+'" onchange="readingPage('+x.i+',this.value)"></label>'+(Number(x.pages)>0?'<div class="track"><span style="width:'+Math.min(100,100*Number(x.page||1)/Number(x.pages))+'%"></span></div><small>'+Math.min(100,Math.round(100*Number(x.page||1)/Number(x.pages)))+'% read</small>':'')+'</div>').join('')+'</div>'+(!show.length?'<div class="empty library-empty">No matching references. Add your authorized books and PDF links in Admin.</div>':'')+'</article>'}
+function shelfView(){let r=d.refs,reading=r.filter(x=>Number(x.page)>1),fav=r.filter(x=>x.favorite);let show=r.map((x,i)=>({...x,i})).filter(x=>(libraryFilter!=='saved'||x.favorite)&&[x.title,x.chapter,x.edition].join(' ').toLowerCase().includes(libraryQuery.toLowerCase()));return titleBlock('Virtual Bookshelf','Your personal chemistry reading space.')+'<div class="metrics library-metrics"><div class="metric"><small>Reading streak</small><strong>'+streak()+' days</strong></div><div class="metric"><small>Study materials</small><strong>'+r.length+'</strong></div><div class="metric"><small>Currently reading</small><strong>'+reading.length+'</strong></div><div class="metric"><small>Saved books</small><strong>'+fav.length+'</strong></div></div><article><div class="section-head"><h2>Reference library</h2><button class="link-button" onclick="location.assign(\'./accounts.html\')">+ Add reference</button></div><div class="library-controls"><button class="'+(libraryFilter==='all'?'':'secondary')+'" onclick="libraryFilter=\'all\';render()">All materials</button><button class="'+(libraryFilter==='saved'?'':'secondary')+'" onclick="libraryFilter=\'saved\';render()">★ Saved</button><input id="book-search" placeholder="Search books, chapters…" value="'+esc(libraryQuery)+'" oninput="libraryQuery=this.value;render();let e=document.getElementById(\'book-search\');e.focus();e.setSelectionRange(e.value.length,e.value.length)"></div><div class="shelf">'+show.map((x,i)=>'<div class="book-entry">'+coverMarkup(x)+'<h3>'+esc(x.title)+'</h3><small>'+esc(x.chapter)+'</small><button class="secondary" onclick="favoriteBook('+x.i+')">'+(x.favorite?'★ Saved':'☆ Save')+'</button>'+safeMedia(x.pdf,'pdf')+'<label>Last page<input type="number" min="1" value="'+Math.max(1,Number(x.page)||1)+'" onchange="readingPage('+x.i+',this.value)"></label>'+(Number(x.pages)>0?'<div class="track"><span style="width:'+Math.min(100,100*Number(x.page||1)/Number(x.pages))+'%"></span></div><small>'+Math.min(100,Math.round(100*Number(x.page||1)/Number(x.pages)))+'% read</small>':'')+'</div>').join('')+'</div>'+(!show.length?'<div class="empty library-empty">No matching references. Published files appear in the resources section below.</div>':'')+'</article>'}
 
 
 /* V3 learning intelligence — local preview, no fabricated cohort data */
@@ -61,7 +151,7 @@ d.v3??={examDate:'',dailyMinutes:60,fontSize:100};
 const localDay=(x=new Date())=>{const t=new Date(x);return isNaN(t)?'':t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0')};
 const qid=q=>q.id||(q.id=cryptoId());
 function cryptoId(){return globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)}
-d.questions.forEach(q=>qid(q));save();
+hydrateQuestions();
 const percent=(n,t)=>t?Math.round(100*n/t):0;
 const metric=(label,value,extra='')=>'<div class="metric"><small>'+label+'</small><strong>'+value+'</strong><small>'+extra+'</small></div>';
 const navBtn=(p,label)=>'<button class="secondary" onclick="navigate(\''+p+'\')">'+label+'</button>';
@@ -90,7 +180,7 @@ function stemMarkup(q){let s=String(q.stem||''),h=q.highlight,i=h?s.indexOf(h):-
 function reportQuestion(i){let reason=prompt('Describe the possible problem with this question:');if(reason&&reason.trim()){d.questionReports.push({questionId:qid(d.questions[i]),reason:reason.trim().slice(0,1000),date:new Date().toISOString(),status:'local draft'});save();alert('Report saved locally; not sent to a teacher.')}}
 function teacherNote(i){let text=prompt('Write your question for the teacher:');if(text&&text.trim()){d.teacherDrafts.push({questionId:qid(d.questions[i]),text:text.trim().slice(0,1000),date:new Date().toISOString()});save();alert('Draft saved locally; teacher messaging is not connected.')}}
 function relatedLesson(i){let q=d.questions[i];let j=d.lessons.findIndex(l=>l.chapter===q.chapter&&l.topic===q.topic);if(j<0)j=d.lessons.findIndex(l=>l.chapter===q.chapter);if(j>=0){openLesson=j;navigate('My Learning')}else{alert('No related lesson has been authored yet.');}}
-practiceView=function(){if(!session)return originalPractice()+'<article><h2>Practice smarter</h2>'+navBtn('Mistake Notebook','Review mistakes')+' '+navBtn('Revision Center','Due revision')+'</article>';let q=d.questions[idx];if(!q)return originalPractice();let token=currentToken();if(token!==questionToken){questionToken=token;questionStart=Date.now();confidence='';crossed=new Set()}let visual=safeHTTPS(q.visual);return '<article class="qb-card"><div class="section-head"><small>QUESTION '+(session.pos+1)+' OF '+session.ids.length+'</small><small id="question-elapsed">0:00</small><button class="secondary" onclick="session=null;render()">Exit</button></div><div class="track"><span style="width:'+100*(session.pos+1)/session.ids.length+'%"></span></div><div class="q-toolbar"><button class="secondary" onclick="toggleMark()">'+(q.marked?'★ Marked':'☆ Mark')+'</button><button class="secondary" onclick="highlightSelection()">Highlight selection</button><button class="secondary" onclick="delete d.questions[idx].highlight;save();render()">Clear highlight</button><button class="secondary" onclick="reportQuestion(idx)">Report issue</button></div><small>'+esc(q.chapter)+' · '+esc(q.topic)+' · '+esc(q.difficulty)+'</small><h2 id="question-stem">'+stemMarkup(q)+'</h2>'+[0,1,2,3].map(i=>'<div class="option-row"><button class="option '+(answered?(i===Number(q.correct)?'right':i===selected?'wrong':''):'')+(crossed.has(i)?' crossed':'')+'" '+(answered?'disabled':'')+' onclick="answer('+i+')"><b>'+String.fromCharCode(65+i)+'</b>'+esc(q['o'+i])+'</button><button class="secondary strike" title="Eliminate option" aria-label="Eliminate option '+String.fromCharCode(65+i)+'" '+(answered?'disabled':'')+' onclick="crossOption('+i+')">╱</button></div>').join('')+(!answered?'<label>Confidence (optional)<select onchange="confidence=this.value"><option value="">Choose confidence</option>'+['Low','Medium','High'].map(x=>'<option '+(confidence===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label>':'')+'</article>'+(answered?'<article><h2>'+(selected===Number(q.correct)?'Correct!':'Review this concept')+'</h2><p>'+esc(q.explanation)+'</p>'+(visual?'<img class="explanation-image" src="'+visual+'" alt="Teacher-provided explanation illustration" loading="lazy">':'')+[0,1,2,3].map(i=>'<details><summary>'+esc(q['o'+i])+'</summary><p>'+esc(q['r'+i])+'</p></details>').join('')+'<h3>Educational objective</h3><p>'+esc(q.objective)+'</p><small>Reference: '+esc(q.reference)+'</small><div class="q-toolbar"><button onclick="addFlashFromQuestion(idx)">+ Flashcard</button><button class="secondary" onclick="relatedLesson(idx)">Related lesson</button><button class="secondary" onclick="teacherNote(idx)">Draft teacher question</button></div><p><small>Class answer statistics and live discussion require connected accounts.</small></p></article>':'')+'<article><label>Personal note<textarea onchange="d.questions[idx].note=this.value;save()">'+esc(q.note||'')+'</textarea></label><button onclick="nextPractice()" '+(!answered?'disabled':'')+'>'+(session.pos+1===session.ids.length?'Finish session':'Next question →')+'</button></article>'};
+practiceView=function(){if(!session)return originalPractice().replace('<form id="practiceform">','<form id="practiceform">'+practiceFilters())+'<article><h2>Practice smarter</h2>'+navBtn('Mistake Notebook','Review mistakes')+' '+navBtn('Revision Center','Due revision')+'</article>';let q=d.questions[idx];if(!q)return originalPractice();let token=currentToken();if(token!==questionToken){questionToken=token;questionStart=Date.now();confidence='';crossed=new Set()}let visual=safeHTTPS(q.visual);return '<article class="qb-card"><div class="section-head"><small>QUESTION '+(session.pos+1)+' OF '+session.ids.length+'</small><small id="question-elapsed">0:00</small><button class="secondary" onclick="session=null;render()">Exit</button></div><div class="track"><span style="width:'+100*(session.pos+1)/session.ids.length+'%"></span></div><div class="q-toolbar"><button class="secondary" onclick="toggleMark()">'+(q.marked?'★ Marked':'☆ Mark')+'</button><button class="secondary" onclick="highlightSelection()">Highlight selection</button><button class="secondary" onclick="delete d.questions[idx].highlight;save();render()">Clear highlight</button><button class="secondary" onclick="reportQuestion(idx)">Report issue</button></div><small>'+esc(q.chapter)+' · '+esc(q.topic)+' · '+esc(q.difficulty)+'</small><h2 id="question-stem">'+stemMarkup(q)+'</h2>'+questionImages(q)+(q.written?writtenPractice(q)+'<button onclick="reviewWritten()" '+(answered?'disabled':'')+'>'+ (answered?'Reviewed':'Mark reviewed')+'</button>':questionOptions(q).map(i=>'<div class="option-row"><button class="option '+(answered?(i===Number(q.correct)?'right':i===selected?'wrong':''):'')+(crossed.has(i)?' crossed':'')+'" '+(answered?'disabled':'')+' onclick="answer('+i+')"><b>'+String.fromCharCode(65+i)+'</b>'+esc(q['o'+i])+'</button><button class="secondary strike" title="Eliminate option" aria-label="Eliminate option '+String.fromCharCode(65+i)+'" '+(answered?'disabled':'')+' onclick="crossOption('+i+')">╱</button></div>').join('')+(!answered?'<label>Confidence (optional)<select onchange="confidence=this.value"><option value="">Choose confidence</option>'+['Low','Medium','High'].map(x=>'<option '+(confidence===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label>':'') )+'</article>'+(answered&&!q.written?'<article><h2>'+(selected===Number(q.correct)?'Correct!':'Review this concept')+'</h2><p>'+esc(q.explanation)+'</p>'+(visual?'<img class="explanation-image" src="'+visual+'" alt="Teacher-provided explanation illustration" loading="lazy">':'')+questionOptions(q).filter(i=>q['r'+i]).map(i=>'<details><summary>'+esc(q['o'+i])+'</summary><p>'+esc(q['r'+i])+'</p></details>').join('')+'<h3'+(q.objective?'':' hidden')+'>Educational objective</h3><p '+(q.objective?'':'hidden')+'>'+esc(q.objective)+'</p><small>Reference: '+esc(q.reference)+'</small><div class="q-toolbar"><button onclick="addFlashFromQuestion(idx)">+ Flashcard</button><button class="secondary" onclick="relatedLesson(idx)">Related lesson</button><button class="secondary" onclick="teacherNote(idx)">Draft teacher question</button></div><p><small>Class answer statistics and live discussion require connected accounts.</small></p></article>':'')+'<article><label>Personal note<textarea onchange="d.questions[idx].note=this.value;save()">'+esc(q.note||'')+'</textarea></label><button onclick="nextPractice()" '+(!answered?'disabled':'')+'>'+(session.pos+1===session.ids.length?'Finish session':'Next question →')+'</button></article>'};
 answer=function(i){if(answered||!d.questions[idx])return;let q=d.questions[idx],correct=i===Number(q.correct),elapsed=Math.max(0,Math.round((Date.now()-questionStart)/1000)),conf=confidence;originalAnswer(i);let a=d.attempts.at(-1);Object.assign(a,{questionId:qid(q),selected:i,difficulty:q.difficulty,seconds:elapsed,confidence:conf});if(!correct){let m=d.mistakes.find(m=>m.questionId===qid(q)&&!m.resolved);if(!m)d.mistakes.push({questionId:qid(q),reason:'Unclassified',date:a.date,resolved:false,count:1});else{m.count++;m.date=a.date}}save();render()};
 setInterval(()=>{let e=$('#question-elapsed');if(e&&!answered){let s=Math.floor((Date.now()-questionStart)/1000);e.textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}},1000);
 function mistakeView(){let list=d.mistakes.map((m,i)=>({...m,i,q:d.questions.find(q=>q.id===m.questionId)})).filter(m=>m.q);return titleBlock('Mistake Notebook','Turn every mistake into a learning opportunity.')+'<div class="metrics">'+metric('Open mistakes',unresolved().length)+metric('Reviewed',d.mistakes.filter(m=>m.resolved).length)+metric('Incorrect attempts',d.attempts.filter(a=>!a.correct).length)+'</div><article><button onclick="retryMistakes()">Retry open mistakes</button><p><small>Questions answered before V3 may not have a recorded question ID.</small></p></article>'+ (list.map(m=>'<article><small>'+esc(m.q.chapter)+' · '+m.count+' recorded errors</small><h3>'+esc(m.q.stem)+'</h3><details><summary>Review explanation</summary><p>'+esc(m.q.explanation)+'</p></details><label>Reason<select onchange="d.mistakes['+m.i+'].reason=this.value;save()">'+['Unclassified','Concept gap','Forgot information','Calculation error','Rushed','Misread question'].map(x=>'<option '+(m.reason===x?'selected':'')+'>'+x+'</option>').join('')+'</select></label><button onclick="d.mistakes['+m.i+'].resolved=!d.mistakes['+m.i+'].resolved;save();render()">'+(m.resolved?'Reopen':'Mark reviewed')+'</button></article>').join('')||'<article>No mistakes recorded yet. Practice to build your notebook.</article>')}
@@ -135,7 +225,7 @@ function importQuestions(){let el=$('#csv-input');try{let a=parseCSV(el.value.re
 function publishDraft(i){let q=d.importDrafts[i];if(q&&confirm('Confirm that you personally verified the question, explanations and source?')){d.questions.push(q);d.importDrafts.splice(i,1);save();render()}}
 function adminV3(){return '<article><h2>Question Bank Manager · local demo</h2><p>'+d.questions.length+' locally available questions · '+(d.importDrafts||[]).length+' unverified drafts</p><input id="admin-query" placeholder="Filter by chapter, topic or question" oninput="filterAdmin(this.value)"><div id="admin-items">'+d.questions.map(q=>'<div class="admin-item"><small>'+esc(q.chapter)+' · '+esc(q.difficulty)+'</small><p>'+esc(q.stem)+'</p><small>'+esc(q.reference)+'</small></div>').join('')+'</div></article><article><h2>Bulk CSV import</h2><p>Paste CSV exported from Excel. Correct answer index: 0–3. Imported questions remain drafts until reviewed.</p><textarea id="csv-input" rows="6" placeholder="'+requiredQ.join(',')+'"></textarea><button onclick="importQuestions()">Import drafts</button>'+ (d.importDrafts||[]).map((q,i)=>'<div class="admin-item"><strong>'+esc(q.stem)+'</strong><p>'+esc(q.explanation)+'</p><button onclick="publishDraft('+i+')">Verify & publish locally</button></div>').join('')+'</article><article><h2>Question quality & feedback</h2>'+d.questions.filter(q=>q.used).map(q=>{let a=d.attempts.filter(a=>a.questionId===q.id);return '<p>'+esc(q.stem)+' · '+a.length+' attempts'+(a.length?' · '+percent(a.filter(x=>x.correct).length,a.length)+'% correct':'')+'</p>'}).join('')+d.questionReports.map(r=>'<p>Local report: '+esc(r.reason)+'</p>').join('')+d.teacherDrafts.map(r=>'<p>Unsent teacher question: '+esc(r.text)+'</p>').join('')+'</article><article><h2>Cloud classroom features</h2><p>Student accounts, class assignments, scheduled publishing, teacher moderation, cohort statistics and parent access require a secured backend. Not enabled in this local demo.</p></article>'}
 function filterAdmin(s){let e=$('#admin-items');if(e)for(let x of e.children)x.hidden=!x.textContent.toLowerCase().includes(s.toLowerCase())}
-function restoreBackup(input){let f=input.files?.[0];if(!f)return;if(f.size>15000000){alert('Backup too large');return}f.text().then(s=>{let x=JSON.parse(s);if(!x||typeof x!=='object'||!['tasks','refs','questions','attempts','exams'].every(k=>Array.isArray(x[k]))||['tasks','refs','questions','attempts','exams','lessons','cards','focus','mistakes','questionReports','teacherDrafts','importDrafts'].some(k=>x[k]!==undefined&&(!Array.isArray(x[k])||x[k].some(v=>!v||typeof v!=='object'||Array.isArray(v)))))throw Error('Invalid backup');if(confirm('Replace local workspace with this backup? Export current data first.')){localStorage.setItem(key,JSON.stringify(x));location.reload()}}).catch(()=>alert('Invalid backup file'))}
+function restoreBackup(input){let f=input.files?.[0];if(!f)return;if(f.size>15000000){alert('Backup too large');return}f.text().then(s=>{let x=JSON.parse(s);if(!x||typeof x!=='object'||!['tasks','refs','questions','attempts','exams'].every(k=>Array.isArray(x[k]))||['tasks','refs','questions','attempts','exams','lessons','cards','focus','mistakes','questionReports','teacherDrafts','importDrafts'].some(k=>x[k]!==undefined&&(!Array.isArray(x[k])||x[k].some(v=>!v||typeof v!=='object'||Array.isArray(v)))))throw Error('Invalid backup');if(confirm('Replace local workspace with this backup? Export current data first.')){d={...x,questions:d.questions,questionState:x.questionState??{}};hydrateQuestions();save();location.reload()}}).catch(()=>alert('Invalid backup file'))}
 const originalSettings=settingsView;settingsView=()=>originalSettings()+'<article><h2>Reading accessibility</h2><label>Text size<select onchange="d.v3.fontSize=Number(this.value);save();render()">'+[90,100,115,130].map(n=>'<option value="'+n+'" '+(d.v3.fontSize===n?'selected':'')+'>'+n+'%</option>').join('')+'</select></label><button class="secondary" onclick="toggleFullscreen()">Full screen</button><p>Ctrl/⌘ K: universal search · Esc: browser full-screen exit.</p></article><article><h2>Restore local backup</h2><input type="file" accept=".json,application/json" onchange="restoreBackup(this)"></article>';
 function toggleFullscreen(){if(document.fullscreenElement)document.exitFullscreen?.();else document.documentElement.requestFullscreen?.().catch(()=>alert('Full screen unavailable'))}
 const extraPages=['Learning Roadmap','Study Coach','Mistake Notebook','Revision Center','Exam Readiness','Search'];const extraIcons=['⌁','✦','▤','⟳','◎','⌕'];for(let i=0;i<extraPages.length;i++){let p=extraPages[i],b=document.createElement('button');b.textContent=p;b.dataset.icon=extraIcons[i];b.onclick=()=>navigate(p);$('#nav').append(b);pages.push(p)}
@@ -213,9 +303,9 @@ function addQuestionCard(q){if(d.cards.some(c=>c.questionId===qid(q)))return fal
 function applyWrongActions(i,choices,note){let q=d.questions[i];if(!q)return false;let m=mistakeFor(q);if(!m)return false;if(choices.includes('notes')){m.savedNote=true;m.note=String(note||'').trim().slice(0,4000)}if(choices.includes('cards'))addQuestionCard(q);if(choices.includes('mark'))q.marked=true;save();return true}
 function wrongSavePanel(i){let q=d.questions[i],m=q&&mistakeFor(q);if(!m)return '';let hasCard=d.cards.some(c=>c.questionId===q.id);return '<div class="wrong-save-panel"><div class="section-head"><h3>Learn from this mistake</h3><span class="wrong-auto">✓ Automatically saved</span></div><p><small>This question is already in your Incorrect Questions bank. Choose any additional actions.</small></p><div class="save-choices"><label><input type="checkbox" name="save-notes" '+(m.savedNote?'checked':'')+'> Add to Mistake Notes</label><label><input type="checkbox" name="save-cards" '+(hasCard?'checked disabled':'')+'> '+(hasCard?'Flashcard saved':'Create Flashcard')+'</label><label><input type="checkbox" name="save-mark" '+(q.marked?'checked disabled':'')+'> '+(q.marked?'Question marked':'Mark for later')+'</label></div><label>Personal mistake note (optional)<textarea class="mistake-note-input" maxlength="4000" placeholder="What did I misunderstand?">'+esc(m.note||'')+'</textarea></label><div class="q-toolbar"><button type="button" onclick="saveWrongPanel(this,'+i+')">Save selected actions</button><button type="button" class="secondary" onclick="navigate(\'Mistake Notebook\')">Open incorrect bank →</button></div><small class="save-feedback" role="status"></small></div>'}
 function saveWrongPanel(btn,i){let panel=btn.closest('.wrong-save-panel'),choices=[];for(let [name,value] of [['save-notes','notes'],['save-cards','cards'],['save-mark','mark']])if(panel.querySelector('[name="'+name+'"]').checked)choices.push(value);let note=panel.querySelector('.mistake-note-input').value;if(note.trim()&&!choices.includes('notes')){choices.push('notes');panel.querySelector('[name="save-notes"]').checked=true}if(!choices.length){panel.querySelector('.save-feedback').textContent='Select at least one action.';return}if(applyWrongActions(i,choices,note)){for(let name of ['save-cards','save-mark']){let el=panel.querySelector('[name="'+name+'"]');if(el.checked)el.disabled=true}panel.querySelector('.save-feedback').textContent='Saved successfully. You can continue to the next question.'}}
-const v36Practice=practiceView;practiceView=function(){let h=v36Practice();if(session&&answered&&d.questions[idx]&&selected!==Number(d.questions[idx].correct)){let at=h.indexOf('<h3>Educational objective</h3>');if(at>=0)h=h.slice(0,at)+wrongSavePanel(idx)+h.slice(at)}return h};
-answer=function(i){let q=d.questions[idx];if(answered||!q||!Number.isInteger(i)||i<0||i>3)return;let correct=i===Number(q.correct),date=new Date().toISOString();d.attempts.push({date,chapter:q.chapter,topic:q.topic,correct,questionId:qid(q),selected:i,difficulty:q.difficulty,seconds:Math.max(0,Math.round((Date.now()-questionStart)/1000)),confidence,source:'tutor'});q.used=true;q.lastCorrect=correct;selected=i;answered=true;if(!correct)recordWrong(q,i,'tutor',date);else if(mistakeFor(q))mistakeFor(q).resolved=true;save();render()};
-function wrongPool(scope='all',chapter='',difficulty=''){return d.questions.filter(q=>{let m=mistakeFor(q);return !!m&&(scope!=='open'||!m.resolved)&&(!chapter||q.chapter===chapter)&&(!difficulty||q.difficulty===difficulty)})}
+const v36Practice=practiceView;practiceView=function(){let h=v36Practice();if(session&&answered&&d.questions[idx]&&!d.questions[idx].written&&selected!==Number(d.questions[idx].correct)){let at=h.search(/<h3(?: hidden)?>Educational objective/);if(at>=0)h=h.slice(0,at)+wrongSavePanel(idx)+h.slice(at)}return h};
+answer=function(i){let q=d.questions[idx];if(answered||!q||q.written||!questionOptions(q).includes(i))return;let correct=i===Number(q.correct),date=new Date().toISOString();d.attempts.push({date,chapter:q.chapter,topic:q.topic,correct,questionId:qid(q),selected:i,difficulty:q.difficulty,seconds:Math.max(0,Math.round((Date.now()-questionStart)/1000)),confidence,source:'tutor'});q.used=true;q.lastCorrect=correct;selected=i;answered=true;if(!correct)recordWrong(q,i,'tutor',date);else if(mistakeFor(q))mistakeFor(q).resolved=true;save();render()};
+function wrongPool(scope='all',chapter='',difficulty=''){return d.questions.filter(q=>{let m=mistakeFor(q);return !!m&&!q.written&&(scope!=='open'||!m.resolved)&&(!chapter||q.chapter===chapter)&&(!difficulty||q.difficulty===difficulty)})}
 function shuffleQuestions(qs){let a=qs.slice();for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 function createWrongExam(scope,chapter,difficulty,count,minutes,shuffle){let pool=wrongPool(scope,chapter,difficulty);if(!Number.isInteger(count)||count<1||count>100||count>pool.length)throw Error('Choose between 1 and '+Math.min(100,pool.length)+' available questions.');if(!Number.isInteger(minutes)||minutes<1||minutes>180)throw Error('Choose 1–180 minutes.');if(exam&&!exam.done)throw Error('Finish your active mock exam first.');exam={qs:(shuffle?shuffleQuestions(pool):pool).slice(0,count),answers:{},end:Date.now()+minutes*60000,done:false,kind:'mistakes'};navigate('Mock Exams')}
 let wrongFilters={scope:'all',chapter:'',difficulty:''},wrongTab='all';
@@ -223,9 +313,263 @@ function wrongExamBuilder(){let n=wrongPool(wrongFilters.scope,wrongFilters.chap
 function bindWrongExam(){let f=$('#wrong-exam-form');if(!f)return;let update=()=>{let e=f.elements;wrongFilters={scope:e.scope.value,chapter:e.chapter.value,difficulty:e.difficulty.value};let n=wrongPool(wrongFilters.scope,wrongFilters.chapter,wrongFilters.difficulty).length;e.count.max=Math.max(1,Math.min(100,n));if(Number(e.count.value)>Number(e.count.max))e.count.value=e.count.max;$('#wrong-available').textContent=n+' available';$('#wrong-start').disabled=!n};for(let k of ['scope','chapter','difficulty'])f.elements[k].onchange=update;f.onsubmit=e=>{e.preventDefault();let x=f.elements;try{createWrongExam(x.scope.value,x.chapter.value,x.difficulty.value,Number(x.count.value),Number(x.minutes.value),x.shuffle.checked)}catch(err){f.querySelector('.wrong-exam-error').textContent=err.message}}}
 function saveNotebookNote(i,value){let q=d.questions[i],m=q&&mistakeFor(q);if(m){m.note=String(value||'').slice(0,4000);m.savedNote=true;save()}}
 mistakeView=function(){let all=wrongPool(),open=wrongPool('open'),saved=all.filter(q=>mistakeFor(q).savedNote),list=wrongTab==='notes'?saved:wrongTab==='open'?open:all;return titleBlock('Mistake Notebook','Your personal incorrect questions bank.')+'<div class="metrics">'+metric('Incorrect questions',all.length)+metric('Need review',open.length)+metric('Corrected / reviewed',all.length-open.length)+'</div>'+wrongExamBuilder()+'<article><div class="q-toolbar">'+[['all','All incorrect ('+all.length+')'],['open','Need review ('+open.length+')'],['notes','Mistake Notes ('+saved.length+')']].map(([k,label])=>'<button class="'+(wrongTab===k?'':'secondary')+'" onclick="wrongTab=\''+k+'\';render()">'+label+'</button>').join('')+'<button class="secondary" onclick="retryMistakes()">Retry in tutor mode</button></div><small>Past mistakes stay available even after a correct retry. Older exams without question-level records cannot be recovered.</small></article>'+(list.map(q=>{let i=d.questions.indexOf(q),m=mistakeFor(q),j=d.mistakes.indexOf(m);return '<article class="mistake-entry"><div class="section-head"><small>'+esc(q.chapter)+' · '+esc(q.difficulty)+'</small><small>'+m.count+' wrong attempt'+(m.count===1?'':'s')+' · '+(m.resolved?'Reviewed / corrected':'Needs review')+'</small></div><h3>'+esc(q.stem)+'</h3><details><summary>Review answer and explanation</summary><p>Last incorrect answer: '+esc(m.lastSelected==null?'Not recorded':q['o'+m.lastSelected])+'</p><p><strong>Correct: </strong>'+esc(q['o'+q.correct])+'</p><p>'+esc(q.explanation)+'</p></details><label>Reason<select onchange="d.mistakes['+j+'].reason=this.value;save()">'+wrongReasons.map(r=>'<option '+(m.reason===r?'selected':'')+'>'+r+'</option>').join('')+'</select></label><label>My mistake note<textarea maxlength="4000" onchange="saveNotebookNote('+i+',this.value)">'+esc(m.note||'')+'</textarea></label><div class="q-toolbar"><button onclick="startIds(['+i+'])">Retry question</button><button class="secondary" onclick="addFlashFromQuestion('+i+');render()">'+(d.cards.some(c=>c.questionId===q.id)?'✓ Flashcard saved':'+ Flashcard')+'</button><button class="secondary" onclick="d.mistakes['+j+'].savedNote=true;save();render()">'+(m.savedNote?'✓ In Mistake Notes':'+ Mistake Notes')+'</button><button class="secondary" onclick="d.mistakes['+j+'].resolved=!d.mistakes['+j+'].resolved;save();render()">'+(m.resolved?'Reopen':'Mark reviewed')+'</button></div></article>'}).join('')||'<article>No questions in this view yet.</article>')};
-const v36ExamView=examView;examView=function(){if(!exam)return wrongExamBuilder()+v36ExamView();if(!exam.done)return v36ExamView().replace('<h2>Exam mode</h2>','<h2>'+(exam.kind==='mistakes'?'Incorrect Questions Mock Exam':'Exam mode')+'</h2>');let correct=exam.score,total=exam.qs.length,unanswered=exam.qs.filter((q,i)=>exam.answers[i]===undefined).length;return '<article><h2>'+(exam.kind==='mistakes'?'Incorrect Questions Exam Results':'Mock Exam Results')+'</h2><div class="metrics">'+metric('Score',correct+'/'+total)+metric('Incorrect',total-correct-unanswered)+metric('Unanswered',unanswered)+'</div><p>'+Math.round(100*correct/total)+'% · Incorrect answers were automatically collected in your mistake bank.</p><div class="q-toolbar"><button onclick="exam=null;render()">New exam</button><button class="secondary" onclick="navigate(\'Mistake Notebook\')">Open Incorrect Questions</button></div></article>'+exam.qs.map((q,i)=>{let choice=exam.answers[i],ok=choice===Number(q.correct),j=d.questions.indexOf(q);return '<article><small>Question '+(i+1)+' · '+(ok?'Correct':choice===undefined?'Unanswered':'Incorrect')+'</small><h3>'+esc(q.stem)+'</h3><p>Your answer: '+esc(choice===undefined?'Unanswered':q['o'+choice])+'</p><p><strong>Correct answer: </strong>'+esc(q['o'+q.correct])+'</p><p>'+esc(q.explanation)+'</p>'+(!ok&&choice!==undefined&&j>=0?wrongSavePanel(j):'')+'</article>'}).join('')};
-finishExam=function(){if(!exam||exam.done)return;exam.done=true;exam.score=0;let date=new Date().toISOString(),details=[];for(let [i,q] of exam.qs.entries()){let choice=exam.answers[i],ok=choice===Number(q.correct);if(ok)exam.score++;details.push({questionId:qid(q),selected:choice??null,correct:ok});if(choice===undefined)continue;q.used=true;q.lastCorrect=ok;d.attempts.push({date,chapter:q.chapter,topic:q.topic,questionId:qid(q),correct:ok,selected:choice,difficulty:q.difficulty,source:exam.kind==='mistakes'?'mistake-exam':'mock-exam'});if(!ok)recordWrong(q,choice,exam.kind==='mistakes'?'mistake-exam':'mock-exam',date);else if(mistakeFor(q))mistakeFor(q).resolved=true}d.exams.push({score:exam.score,total:exam.qs.length,date,kind:exam.kind||'mock',details});save();if(page==='Mock Exams')render()};
+const v36ExamView=examView;examView=function(){if(!exam)return chapterOneExamCard()+wrongExamBuilder()+v36ExamView();if(!exam.done){let markup=v36ExamView().replace('<h2>Exam mode</h2>','<h2>'+(exam.kind===chapterOneMock.kind?chapterOneMock.title:exam.kind==='mistakes'?'Incorrect Questions Mock Exam':'Exam mode')+'</h2>');return exam.kind===chapterOneMock.kind?markup.replace('<p id="remaining"></p>','<p id="remaining"></p><p id="chapter-one-status" role="status">'+esc(chapterOneMessage)+'</p>'):markup;}let correct=exam.score,total=exam.qs.length,unanswered=exam.qs.filter((q,i)=>exam.answers[i]===undefined).length;return '<article><h2>'+(exam.kind===chapterOneMock.kind?chapterOneMock.title+' result':exam.kind==='mistakes'?'Incorrect Questions Exam Results':'Mock Exam Results')+'</h2><div class="metrics">'+metric('Score',correct+'/'+total)+metric('Incorrect',total-correct-unanswered)+metric('Unanswered',unanswered)+'</div><p>'+Math.round(100*correct/total)+'% · Incorrect answers were automatically collected in your mistake bank.</p><div class="q-toolbar"><button onclick="exam=null;render()">'+(exam.kind===chapterOneMock.kind?'Back to mock exams':'New exam')+'</button><button class="secondary" onclick="navigate(\'Mistake Notebook\')">Open Incorrect Questions</button></div></article>'+exam.qs.map((q,i)=>{let choice=exam.answers[i],ok=choice===Number(q.correct),j=d.questions.indexOf(q);return '<article><small>Question '+(i+1)+' · '+(ok?'Correct':choice===undefined?'Unanswered':'Incorrect')+'</small><h3>'+esc(q.stem)+'</h3><p>Your answer: '+esc(choice===undefined?'Unanswered':q['o'+choice])+'</p><p><strong>Correct answer: </strong>'+esc(q['o'+q.correct])+'</p><p>'+esc(q.explanation)+'</p>'+(!ok&&choice!==undefined&&j>=0?wrongSavePanel(j):'')+'</article>'}).join('')};
+finishExam=function(){if(!exam||exam.done)return;exam.done=true;exam.score=0;let date=exam.submittedAt||new Date().toISOString(),details=[];for(let [i,q] of exam.qs.entries()){let choice=exam.answers[i],ok=choice===Number(q.correct);if(ok)exam.score++;details.push({questionId:qid(q),selected:choice??null,correct:ok});if(choice===undefined)continue;q.used=true;q.lastCorrect=ok;d.attempts.push({...(exam.runId?{id:exam.runId+':'+i}:{}),date,chapter:q.chapter,topic:q.topic,questionId:qid(q),correct:ok,selected:choice,difficulty:q.difficulty,source:exam.kind===chapterOneMock.kind?chapterOneMock.kind:exam.kind==='mistakes'?'mistake-exam':'mock-exam'});if(!ok)recordWrong(q,choice,exam.kind==='mistakes'?'mistake-exam':'mock-exam',date);else if(mistakeFor(q))mistakeFor(q).resolved=true}d.exams.push({score:exam.score,total:exam.qs.length,date,kind:exam.kind||'mock',details,...(exam.runId?{id:exam.runId,runId:exam.runId}:{})});save();if(page==='Mock Exams')render()};
+const finalizeExamLocally = finishExam;
+finishExam = function () {
+  if (exam?.kind === chapterOneMock.kind && !exam.done) submitChapterOneAttempt();
+  else finalizeExamLocally();
+};
 const v36Render=render;render=function(){v36Render();if(page==='Mistake Notebook'||page==='Mock Exams')bindWrongExam()};
 
+const chapterOneMock = Object.freeze({
+  kind: 'chapter-one-mock',
+  title: 'Chapter 1 Mock Exam',
+  minutes: 40,
+  ids: Object.freeze([
+  '3805e686-d09a-5a54-aed4-67db1256c590', // C1L1Q2
+  '6280a325-821a-5dc2-a5a9-b17aca1bc07c', // C1L1Q4
+  '53cbea19-34cd-5233-8b86-7c4f9eb461be', // C1L1Q10
+  'bb2b04a8-0f76-5cd6-963a-30b7ac28b3c4', // C1L1Q21
+  'ac097b34-6132-511b-8f5f-2526926d1d25', // C1L1Q29
+  'a868766b-d170-50b8-ac39-4d58395c7f38', // C1L2Q4
+  '1ed31bc6-a171-5c77-a985-28e3fec8337f', // C1L2Q6
+  '7c195afa-a251-541c-a060-b6059d2a72a8', // C1L2Q14
+  'db5703b8-78a0-510b-9753-d51a285ef41f', // C1L2Q25
+  'd4e00c9e-82a1-5103-8e34-64e5dd64d634', // C1L2Q35
+  'ed9ae28e-f539-5deb-8456-0129323bf886', // C1L3Q4
+  'be3b4515-5849-56af-8ef0-d4d4b8a5b99d', // C1L3Q10
+  'f87a7849-88bd-557f-b838-1e2f19bd2cb6', // C1L3Q17
+  '5e063d28-aa5d-57d2-9723-bf3f80d76248', // C1L3Q25
+  'f30aa0c8-4a68-5965-92c4-c3d5bd92bb13', // C1L3Q35
+  '0abdc8ac-11f8-509b-b33f-7f31a2b17fa4', // C1L4Q2
+  '17f53767-5275-5181-9d97-7a28967335c3', // C1L4Q6
+  '40271986-cd29-5aab-a0aa-37db62e35d70', // C1L4Q14
+  'bb43d331-2020-5306-8d4f-02a1ee5d6677', // C1L4Q21
+  '2bc6f3a7-3c30-54a7-8a5a-233bbfd8be4c', // C1L4Q35
+  ])
+});
+const chapterOneAttemptKey = key + ':chapter-one-mock-attempt';
+let chapterOneState;
+let chapterOneBusy = false;
+let chapterOneMessage = '';
+let openChapterOneWhenReady = false;
+let nextChapterOneRetry = 0;
+
+function chapterOneQuestions() {
+  const available = new Map(d.questions.map(question => [question.id, question]));
+  return chapterOneMock.ids.map(id => available.get(id))
+    .filter(question => question?.chapter === chapters[0] && !question.written &&
+      questionOptions(question).length === 4 && Number.isInteger(question.correct) &&
+      question.correct >= 0 && question.correct < 4);
+}
+
+function chapterOneExamCard() {
+  const recent = d.exams.findLast(result => result.kind === chapterOneMock.kind);
+  const available = chapterOneQuestions().length === chapterOneMock.ids.length;
+  let action;
+  if (chapterOneState?.submitted_at || recent) {
+    action = '<p>This account has used its attempt.</p>' +
+      (recent ? '<p>Result: ' + esc(recent.score) + ' / ' + esc(recent.total) + '</p>' : '') +
+      (available && chapterOneState && !chapterOneState.legacy
+        ? '<button onclick="showChapterOneAttempt()">Review result</button>' : '');
+  } else if (chapterOneBusy) {
+    action = '<p role="status">Checking your attempt…</p>';
+  } else if (!navigator.onLine || chapterOneState === undefined) {
+    action = '<p>Connect to the internet to check your attempt.</p><button onclick="checkChapterOneAttempt()">Check attempt</button>';
+  } else if (chapterOneState) {
+    action = '<button onclick="showChapterOneAttempt()" ' + (available ? '' : 'disabled') + '>Resume attempt</button>';
+  } else {
+    action = '<button onclick="requestChapterOne(\'start\')" ' + (available ? '' : 'disabled') + '>Start Chapter 1 mock exam</button>';
+  }
+  return '<article class="hero"><div><small>TRANSITION ELEMENTS</small><h2>' + chapterOneMock.title +
+    '</h2><p>20 multiple-choice questions · 40 minutes · One attempt per account</p>' +
+    '<p>Stay connected to save answers. The timer keeps running when you leave, and you can resume with the same account.</p>' +
+    action + (chapterOneMessage ? '<p role="status">' + esc(chapterOneMessage) + '</p>' : '') + '</div></article>';
+}
+
+function showChapterOneAttempt(redraw = true) {
+  if (!chapterOneState || chapterOneState.legacy) return false;
+  const qs = chapterOneQuestions();
+  if (qs.length !== chapterOneMock.ids.length) return false;
+  session = null;
+  page = 'Mock Exams';
+  openChapterOneWhenReady = false;
+  const {run_id, answers, remaining_ms, submitted_at} = chapterOneState;
+  exam = {kind:chapterOneMock.kind, runId:run_id, qs, answers:{...answers},
+    end:chapterOneState.localDeadline ?? Date.now() + remaining_ms, done:false};
+  if (submitted_at) {
+    exam.submittedAt = submitted_at;
+    if (d.exams.some(result => result.runId === run_id)) {
+      exam.done = true;
+      exam.score = qs.filter((q,i) => exam.answers[i] === q.correct).length;
+    } else {
+      finalizeExamLocally();
+      return true;
+    }
+  }
+  if (redraw) render();
+  return true;
+}
+
+function setChapterOneStatus(message) {
+  chapterOneMessage = message;
+  const status = $('#chapter-one-status');
+  if (status) status.textContent = message;
+}
+
+async function requestChapterOne(action, index = null, option = null) {
+  if (chapterOneBusy) return;
+  if (!navigator.onLine) {
+    setChapterOneStatus('Reconnect to save an answer or check the result.');
+    if (page === 'Mock Exams') render();
+    return;
+  }
+  if (action === 'start' && (chapterOneQuestions().length !== chapterOneMock.ids.length ||
+      d.exams.some(result => result.kind === chapterOneMock.kind))) return;
+  chapterOneBusy = true;
+  const fixedView = exam?.kind === chapterOneMock.kind && !exam.done;
+  if (fixedView) {
+    $('#view').querySelectorAll?.('input[type="radio"], #exam-submit').forEach(control => { control.disabled = true; });
+    setChapterOneStatus('Saving…');
+  } else if (action === 'start') {
+    render();
+  }
+
+  try {
+    const {db, check} = window.Academy;
+    const result = check(await db.rpc('academy_chapter_one_attempt',
+      {p_action:action, p_question:index, p_option:option}));
+    const pending = window.Academy.readStorage(localStorage, chapterOneAttemptKey);
+    const wasActive = !!chapterOneState && !chapterOneState.submitted_at;
+    chapterOneState = result && {...result, localDeadline:Date.now() + result.remaining_ms};
+    if (result) {
+      try {
+        if (result.submitted_at) localStorage.removeItem(chapterOneAttemptKey);
+        else localStorage.setItem(chapterOneAttemptKey, JSON.stringify({runId:result.run_id}));
+      } catch {}
+    }
+    const shouldOpen = result && !result.legacy && (action === 'start' ||
+      (action === 'status' && (!result.submitted_at || pending || wasActive) && !fixedView));
+    if (shouldOpen) {
+      openChapterOneWhenReady = true;
+      page = 'Mock Exams';
+      if ($('#welcome')?.open) $('#welcome').close();
+    }
+    if (fixedView && result) {
+      exam.answers = {...result.answers};
+      exam.end = chapterOneState.localDeadline;
+      if (result.submitted_at) {
+        exam.submittedAt = result.submitted_at;
+        finalizeExamLocally();
+      }
+    }
+    setChapterOneStatus(action === 'answer' && !result?.submitted_at ? 'Answer saved' : '');
+    if (action !== 'answer' || result?.submitted_at) {
+      chapterOneBusy = false;
+      if (page === 'Mock Exams') render();
+    }
+  } catch (error) {
+    setChapterOneStatus('Could not sync the attempt. Check your connection and try again.');
+    if (page === 'Mock Exams') render();
+  } finally {
+    chapterOneBusy = false;
+    $('#view').querySelectorAll?.('input[type="radio"], #exam-submit').forEach(control => { control.disabled = false; });
+  }
+}
+
+function checkChapterOneAttempt() {
+  return requestChapterOne('status');
+}
+
+function setExamAnswer(index, option) {
+  if (!exam || exam.done || !exam.qs[index]) return;
+  if (Date.now() >= exam.end) { finishExam(); return; }
+  if (exam.kind !== chapterOneMock.kind) { exam.answers[index] = option; return; }
+  void requestChapterOne('answer', index, option);
+}
+
+function submitChapterOneAttempt() {
+  if (chapterOneBusy || Date.now() < nextChapterOneRetry) return;
+  nextChapterOneRetry = Date.now() + 3000;
+  void requestChapterOne('submit');
+}
+
+const renderWithContent = render;
+render = function () {
+  if (nextBank && !session && (!exam || exam.done)) {
+    personalWorkspace();
+    publishedBank = nextBank;
+    nextBank = null;
+    hydrateQuestions();
+  }
+  if (openChapterOneWhenReady) showChapterOneAttempt(false);
+  renderWithContent();
+  if (page === 'Mock Exams') updateExamClock();
+  if (page === 'Library') showPublishedResources();
+};
+function showPublishedResources() {
+  const panel = document.createElement('article');
+  const title = document.createElement('h2');
+  const list = document.createElement('div');
+  title.textContent = 'Published resources';
+  panel.append(title, list);
+  $('#view').append(panel);
+  const {db, check} = window.Academy;
+  if (!navigator.onLine) {
+    list.textContent = 'Connect to open the published resources.';
+    return;
+  }
+  list.textContent = 'Loading resources…';
+  Promise.resolve(db.from('academy_resources').select('title,payload').eq('status','published').order('title'))
+    .then(check).then(rows => {
+      list.replaceChildren();
+      if (!rows.length) list.textContent = 'No published resources yet.';
+      for (const row of rows) {
+        const item = document.createElement('div');
+        const name = document.createElement('strong');
+        const description = document.createElement('p');
+        const resource = row.payload ?? {};
+        name.textContent = row.title;
+        description.textContent = resource.text || '';
+        item.append(name, description);
+        if (resource.storagePath) {
+          const link = document.createElement('button');
+          link.type = 'button';
+          link.textContent = 'Open file';
+          link.onclick = async () => {
+            const target = window.open('about:blank', '_blank');
+            if (!target) return alert('Allow a new tab to open the resource.');
+            target.opener = null;
+            try {
+              const {signedUrl} = check(await db.storage.from('academy-resources').createSignedUrl(resource.storagePath,120));
+              target.location.replace(signedUrl);
+            } catch (error) {
+              target.close();
+              alert(error.message);
+            }
+          };
+          item.append(link);
+        } else if (resource.resourceUrl) {
+          try {
+            const url = new URL(resource.resourceUrl);
+            if (url.protocol === 'https:') {
+              const link = document.createElement('a');
+              link.href = url.href;
+              link.target = '_blank';
+              link.rel = 'noopener';
+              link.textContent = 'Open resource';
+              item.append(link);
+            }
+          } catch {}
+        }
+        list.append(item);
+      }
+    }).catch(error => { list.textContent = error.message || 'Could not load resources.'; });
+}
+window.Academy.setQuestions = setPublishedQuestions;
+window.Academy.openedWithChapterOneExam = () => openChapterOneWhenReady || exam?.kind === chapterOneMock.kind;
+window.Academy.checkChapterOneAttempt = checkChapterOneAttempt;
+window.addEventListener('online', checkChapterOneAttempt);
 refreshNavArt();
 render();

@@ -1,1 +1,34 @@
-const CACHE='academy-demo-v16';const CORE=['./','./index.html','./app.js?v=12','./design.css?v=11','./manifest.json','./notes.js?v=1','./cloud-config.js?v=1','./art/3d/welcome-avatar.webp?v=8','./art/3d/icons-transparent.webp?v=7',"./art/3d/hero.webp?v=7","./art/3d/focus.webp?v=7","./art/3d/achievements.webp?v=7","./art/3d/library.webp?v=7","./art/3d/questions.webp?v=7","./art/3d/planner.webp?v=7","./art/3d/reports.webp?v=7","./art/3d/exam.webp?v=7","./art/3d/coach.webp?v=7","./art/3d/icon0.webp?v=7","./art/3d/icon1.webp?v=7","./art/3d/icon2.webp?v=7","./art/3d/icon3.webp?v=7","./art/3d/icon4.webp?v=7","./art/3d/icon5.webp?v=7","./art/3d/icon6.webp?v=7","./art/3d/icon7.webp?v=7","./art/3d/icon8.webp?v=7","./art/3d/icon9.webp?v=7","./art/3d/icon10.webp?v=7","./art/3d/icon11.webp?v=7","./art/3d/icon12.webp?v=7","./art/3d/icon13.webp?v=7","./art/3d/icon14.webp?v=7","./art/3d/icon15.webp?v=7","./art/3d/professor.webp?v=7"];self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting())));self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('academy-demo-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));self.addEventListener('fetch',e=>{if(e.request.method!=='GET'||new URL(e.request.url).origin!==self.location.origin)return;e.respondWith(fetch(e.request).then(r=>{if(r.ok){let copy=r.clone();caches.open(CACHE).then(c=>c.put(e.request,copy)).catch(()=>{})}return r}).catch(async()=>await caches.match(e.request)||(e.request.mode==='navigate'?await caches.match('./index.html'):Response.error())||Response.error()))});
+const CACHE='academy-v46-5';const CORE=['./','./index.html','./app.js?v=50','./design.css?v=50','./manifest.json','./notes.js?v=50','./cloud-config.js?v=50','./art/3d/welcome-avatar.webp?v=8','./art/3d/icons-transparent.webp?v=7',"./art/3d/hero.webp?v=7","./art/3d/focus.webp?v=7","./art/3d/achievements.webp?v=7","./art/3d/library.webp?v=7","./art/3d/questions.webp?v=7","./art/3d/planner.webp?v=7","./art/3d/reports.webp?v=7","./art/3d/exam.webp?v=7","./art/3d/coach.webp?v=7","./art/3d/icon0.webp?v=7","./art/3d/icon1.webp?v=7","./art/3d/icon2.webp?v=7","./art/3d/icon3.webp?v=7","./art/3d/icon4.webp?v=7","./art/3d/icon5.webp?v=7","./art/3d/icon6.webp?v=7","./art/3d/icon7.webp?v=7","./art/3d/icon8.webp?v=7","./art/3d/icon9.webp?v=7","./art/3d/icon10.webp?v=7","./art/3d/icon11.webp?v=7","./art/3d/icon12.webp?v=7","./art/3d/icon13.webp?v=7","./art/3d/icon14.webp?v=7","./art/3d/icon15.webp?v=7","./art/3d/professor.webp?v=7","./academy-client.js?v=50","./question-bank.js?v=50","./student-entry.js?v=50","./accounts.html"];
+const SDK='https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4';
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+  const cache=await caches.open(CACHE);
+  await cache.addAll(CORE);
+  try { await cache.add(new Request(SDK,{mode:'cors'})); } catch {}
+  await self.skipWaiting();
+})()));
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+  const keys=await caches.keys();
+  await Promise.all(keys.filter(key=>key!==CACHE&&(/^(academy-demo-|academy-v46-)/).test(key)).map(key=>caches.delete(key)));
+  await self.clients.claim();
+})()));
+self.addEventListener('fetch',event=>{
+  const request=event.request, url=new URL(request.url);
+  if(request.method!=='GET'||(url.origin!==self.location.origin&&url.href!==SDK))return;
+  event.respondWith((async()=>{
+    const cache=await caches.open(CACHE);
+    const match=await cache.match(request);
+    if(match&&request.mode!=='navigate')return match;
+    try {
+      const response=await fetch(request);
+      if(response.ok) await cache.put(request,response.clone()).catch(()=>{});
+      return response;
+    } catch {
+      if(match)return match;
+      if(request.mode==='navigate'){
+        const page=url.pathname.endsWith('/accounts.html')?'./accounts.html':'./index.html';
+        return (await cache.match(page))||Response.error();
+      }
+      return Response.error();
+    }
+  })());
+});

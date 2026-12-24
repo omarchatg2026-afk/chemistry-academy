@@ -1,7 +1,7 @@
 
 'use strict';
 /* Notes studio: original photos + independent OCR and editable transcription. */
-const notesDBName='chemistry-academy-notes-v1';
+const notesDBName='chemistry-academy-notes-v1:'+window.Academy.user.id;
 let notesDB=null,notesRows=[],notesReady=false,notesError='',notesCurrent='',notesFilter='',notesSearch='',notesMode='both',notesStatus='Opening local storage…',notesWriting=Promise.resolve(),notesOCRBusy=false,notesDirty=0;
 function notesOpenDB(){return new Promise((resolve,reject)=>{let r=indexedDB.open(notesDBName,1);r.onupgradeneeded=()=>{r.result.createObjectStore('notes',{keyPath:'id'});r.result.createObjectStore('meta')};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('Close other academy tabs and reopen.'))})}
 function notesTx(store,mode,fn){return new Promise((resolve,reject)=>{let tx=notesDB.transaction(store,mode),result;try{result=fn(tx.objectStore(store))}catch(e){reject(e);return}tx.oncomplete=()=>resolve(result?.result);tx.onabort=tx.onerror=()=>reject(tx.error||Error('Local storage transaction failed'))})}
@@ -35,31 +35,404 @@ function notesView(){let n=notesFind();let search=notesSearch.toLowerCase(),rows
 return head+'<article><div class="section-head"><h2>My Notes</h2><button onclick="notesNew()">+ Add Notes</button></div><div class="notes-choice"><button onclick="notesNew();document.getElementById(\'note-main-text\')?.focus()">+ Add Text</button><button onclick="notesNew();document.querySelector(\'.note-upload input\')?.click()">+ Add Photo</button></div><label>Search all notes<input id="notes-search" value="'+esc(notesSearch)+'" oninput="notesSearch=this.value;render();let e=document.getElementById(\'notes-search\');e.focus();e.setSelectionRange(e.value.length,e.value.length)"></label><label>Chapter<select onchange="notesFilter=this.value;render()"><option value="">All chapters</option>'+chapters.map(c=>'<option '+(notesFilter===c?'selected':'')+'>'+esc(c)+'</option>').join('')+'</select></label></article>'+chapters.filter(c=>!notesFilter||notesFilter===c).map(c=>{let group=rows.filter(n=>n.chapter===c);return '<article><h2>'+esc(c)+' · '+group.length+' notes</h2>'+[...new Set(group.map(n=>n.lesson||'Unassigned lesson'))].map(l=>'<h3>'+esc(l)+'</h3>'+group.filter(n=>(n.lesson||'Unassigned lesson')===l).sort((a,b)=>Number(b.favorite)-Number(a.favorite)).map(n=>'<button class="secondary note-list-row" onclick="notesCurrent=\''+esc(n.id)+'\';render()"><strong>'+(n.favorite?'★ ':'')+esc(n.title)+'</strong><small>'+n.photos.length+' photos · '+esc(n.tags||'No tags')+'</small></button>').join('')).join('')+(!group.length?'<small>No notes here yet.</small>':'')+'</article>'}).join('')+'<article><details><summary>Trash ('+notesRows.filter(n=>n.deleted).length+')</summary>'+notesRows.filter(n=>n.deleted).map(n=>'<p>'+esc(n.title)+' <button class="secondary" onclick="notesUntrash(\''+esc(n.id)+'\')">Restore</button></p>').join('')+'</details></article>'}
 
 
-/* Full-workspace backups and cloud adapter; never overwrite concurrent edits. */
-const cloudConfig=window.ACADEMY_CLOUD||null;
-let cloudStatus='Local only · cloud not connected',cloudClient=null,cloudUser=null,cloudBusy=false,cloudTimer=null,cloudBase=null,cloudOwner='',cloudPending=false,cloudGeneration=0;
-function cloudMsg(s){cloudStatus=s;let el=$('#cloud-status');if(el)el.textContent=s}
-function cloudChanged(){cloudGeneration++;cloudPending=true;if(cloudUser&&!cloudBusy){clearTimeout(cloudTimer);cloudTimer=setTimeout(()=>cloudSync(),1800)}}
-function workspaceSnapshot(){return {format:'chemistry-academy-backup',version:1,created:new Date().toISOString(),workspace:JSON.parse(JSON.stringify(d)),notes:JSON.parse(JSON.stringify(notesRows))}}
-function snapshotContent(s){return JSON.stringify({workspace:s.workspace,notes:s.notes})}
+'use strict';
+
+const workspaceItem = 'workspace:v46';
+const workspaceLists = ['tasks', 'refs', 'attempts', 'exams', 'focus', 'cards', 'lessons', 'announcements',
+  'mistakes', 'questionReports', 'teacherDrafts', 'readingDays', 'rewards', 'studyDays', 'importDrafts', 'legacyImported'];
+function orderedJSON(value) {
+  return JSON.stringify(value, (_, item) => isRecord(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]))
+    : item);
+}
+const sameData = (a, b) => orderedJSON(a) === orderedJSON(b);
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function stableRows(rows, keyFor) {
+  const result = new Map();
+  const seen = new Map();
+  for (const row of rows ?? []) {
+    const key = keyFor(row);
+    const index = seen.get(key) ?? 0;
+    seen.set(key, index + 1);
+    result.set(JSON.stringify([key, index]), row);
+  }
+  return result;
+}
+
+function rowKey(field, row) {
+  if (!isRecord(row)) return row;
+  if (field === 'mistakes') return row.questionId;
+  return row.id ?? JSON.stringify(row);
+}
+
+function mergeValue(base, local, remote) {
+  if (sameData(local, base)) return remote;
+  if (sameData(remote, base) || sameData(remote, local)) return local;
+  if (isRecord(local) && isRecord(remote)) {
+    return Object.fromEntries([...new Set([...Object.keys(local), ...Object.keys(remote), ...Object.keys(base ?? {})])]
+      .map(field => [field, mergeValue(base?.[field], local[field], remote[field])])
+      .filter(([, value]) => value !== undefined));
+  }
+  return local;
+}
+
+function mergeList(base, local, remote, field) {
+  const identify = row => rowKey(field, row);
+  const previous = stableRows(base, identify), ours = stableRows(local, identify), theirs = stableRows(remote, identify);
+  return [...new Set([...theirs.keys(), ...ours.keys()])]
+    .map(id => mergeValue(previous.get(id), ours.get(id), theirs.get(id)))
+    .filter(row => row !== undefined);
+}
+
+function mergeSnapshot(base, local, remote) {
+  const ours = local.workspace, theirs = remote.workspace;
+  const previous = base?.workspace ?? {
+    preferences: {dark: true}, v3: {examDate: '', dailyMinutes: 60, fontSize: 100}, questionState: {}
+  };
+  const workspace = mergeValue(previous, ours, theirs);
+  for (const field of workspaceLists) {
+    workspace[field] = mergeList(previous[field], ours[field], theirs[field], field);
+  }
+  workspace.questions = [];
+  workspace.questionState ??= {};
+  return {...local, workspace, notes: mergeList(base?.notes, local.notes, remote.notes, 'notes')};
+}
+
+function identifyWorkspaceRows() {
+  for (const field of workspaceLists) {
+    for (const row of d[field] ?? []) {
+      if (isRecord(row) && !row.id && field !== 'mistakes') row.id = cryptoId();
+    }
+  }
+}
+
+async function legacyRows(db, uid) {
+  const legacyKey = 'academy-v4:' + uid + ':pending';
+  const pending = window.Academy.readStorage(localStorage, legacyKey) ?? [];
+  const relevant = pending.filter(row => /^(attempt|note|flashcard):/.test(row.key));
+  if (relevant.length) {
+    for (let start = 0; start < relevant.length; start += 50) {
+      window.Academy.check(await db.from('academy_student_data').upsert(
+        relevant.slice(start, start + 50).map(row => ({user_id: uid, item_key: row.key, payload: row.payload})),
+        {onConflict: 'user_id,item_key', ignoreDuplicates: true}
+      ));
+    }
+    const transferred = new Set(relevant.map(row => row.key));
+    const stored = window.Academy.readStorage(localStorage, legacyKey) ?? [];
+    localStorage.setItem(legacyKey, JSON.stringify(stored.filter(row => !transferred.has(row.key))));
+  }
+  const rows = [];
+  for (let start = 0; ; start += 500) {
+    const batch = window.Academy.check(await db.from('academy_student_data').select('item_key,payload')
+      .eq('user_id', uid).or('item_key.like.attempt:*,item_key.like.note:*,item_key.like.flashcard:*')
+      .order('item_key').range(start, start + 499));
+    rows.push(...batch);
+    if (batch.length < 500) return rows;
+  }
+}
+
+function importLegacy(snapshot, rows) {
+  const state = snapshot.workspace;
+  const imported = new Set(state.legacyImported ?? []);
+  const questions = new Map(d.questions.map(q => [q.id, q]));
+  for (const {item_key: id, payload: p} of rows) {
+    if (imported.has(id) || !isRecord(p)) continue;
+    const date = Number.isFinite(Date.parse(p.at)) ? p.at : '1970-01-01T00:00:00.000Z';
+    if (id.startsWith('attempt:') && typeof p.correct === 'boolean') {
+      const q = questions.get(p.questionId);
+      state.attempts.push({id, questionId: p.questionId, chapter: q?.chapter ?? '', topic: q?.topic ?? '',
+        date, selected: ['A', 'B', 'C', 'D'].indexOf(p.selected), correct: p.correct});
+      state.questionState[p.questionId] ??= {used: true, lastCorrect: p.correct};
+      if (!p.correct && !state.mistakes.some(m => m.questionId === p.questionId)) {
+        state.mistakes.push({questionId: p.questionId, date, count: 1, resolved: false});
+      }
+    } else if (id.startsWith('flashcard:') && p.text) {
+      state.cards.push({id, front: p.text, back: p.back || '', due: 0, interval: 0});
+    } else if (id.startsWith('note:') && p.text) {
+      const noteId = id.replace(/[^a-zA-Z0-9_-]/g, '-');
+      snapshot.notes.push({id: noteId, title: 'Imported study note', text: p.text,
+        chapter: chapters.includes(p.chapter) ? p.chapter : chapters[0], lesson: p.lesson || '',
+        photos: [], tags: '', versions: [], created: date, updated: date});
+    }
+    imported.add(id);
+  }
+  state.legacyImported = [...imported];
+}
+
+let cloudStatus='Opening progress storage…', bankStatus='', cloudBusy=null, cloudTimer=null, cloudGeneration=0;
+let deferredPull=false;
+function cloudMsg(message) {
+  cloudStatus = message;
+  const settings = $('#cloud-status');
+  if (settings) settings.textContent = message;
+  $('#workspace-status').textContent = [cloudStatus, bankStatus].filter(Boolean).join(' · ');
+}
+window.Academy.status = message => { bankStatus = message; cloudMsg(cloudStatus); };
+window.Academy.flush = () => cloudSync();
+
+function cloudChanged() {
+  cloudGeneration++;
+  cloudMsg(navigator.onLine ? 'Saved on this device · syncing' : 'Offline · saved on this device');
+  scheduleSync();
+}
+function scheduleSync() {
+  clearTimeout(cloudTimer);
+  if (navigator.onLine) cloudTimer=setTimeout(cloudSync, 750);
+}
+function workspaceSnapshot() {
+  identifyWorkspaceRows();
+  return {format:'chemistry-academy-backup',version:1,ownerId:window.Academy.user.id,created:new Date().toISOString(),
+    workspace:structuredClone(personalWorkspace()),notes:structuredClone(notesRows)};
+}
+function snapshotContent(s) {
+  return orderedJSON({workspace:s.workspace, notes:s.notes});
+}
 function validBackup(s){return s?.format==='chemistry-academy-backup'&&s.version===1&&s.workspace&&typeof s.workspace==='object'&&['tasks','questions','attempts','exams','refs','lessons','cards','focus','mistakes'].every(k=>Array.isArray(s.workspace[k])&&s.workspace[k].every(x=>x&&typeof x==='object'&&!Array.isArray(x)))&&Array.isArray(s.notes)&&s.notes.every(n=>n&&typeof n.id==='string'&&/^[a-zA-Z0-9_-]+$/.test(n.id)&&chapters.includes(n.chapter)&&typeof n.text==='string'&&Array.isArray(n.photos)&&n.photos.every(p=>notesPhotoOK(p)&&typeof p.id==='string'&&/^[a-zA-Z0-9_-]+$/.test(p.id)))}
 async function exportAcademyBackup(){if(!notesReady){alert('Notes storage is not ready.');return}await notesWriting.catch(()=>{});notesDownload(JSON.stringify(workspaceSnapshot()),'chemistry-academy-'+localDay()+'.json','application/json')}
 async function restoreFullBackup(input){let f=input.files?.[0];if(!f||!notesReady)return;try{let s=JSON.parse(await f.text());if(!validBackup(s))throw Error('Invalid academy backup');if(!confirm('Replace this local workspace? A recovery copy will be stored before restoring.'))return;await applyWorkspace(s);cloudChanged();render()}catch(e){alert('Restore failed: '+e.message)}finally{input.value=''}}
-async function applyWorkspace(s){if(!validBackup(s))throw Error('Invalid workspace');await notesWriting.catch(()=>{});let previous=workspaceSnapshot();await notesTx('meta','readwrite',store=>store.put(previous,'recovery-'+cryptoId()));await new Promise((resolve,reject)=>{let tx=notesDB.transaction(['notes'],'readwrite'),st=tx.objectStore('notes');st.clear();for(let n of s.notes)st.put(n);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||Error('Restore transaction failed'))});try{localStorage.setItem(key,JSON.stringify(s.workspace))}catch(e){await new Promise((res,rej)=>{let tx=notesDB.transaction('notes','readwrite'),st=tx.objectStore('notes');st.clear();for(let n of previous.notes)st.put(n);tx.oncomplete=res;tx.onerror=rej});throw e}d=s.workspace;notesRows=s.notes;notesCurrent='';session=null;exam=null;openLesson=-1}
+async function applyWorkspace(snapshot, recovery = true) {
+  if (!validBackup(snapshot)) throw Error('Invalid workspace');
+  await notesWriting.catch(()=>{});
+  if (recovery) {
+    const previous = workspaceSnapshot();
+    await notesTx('meta','readwrite',store=>store.put(previous,'recovery-'+cryptoId()));
+  }
+  const generation = cloudGeneration;
+  const previousNotes = notesRows;
+  const importedQuestionState = Object.fromEntries(snapshot.workspace.questions.filter(q=>q.id)
+    .map(q=>[q.id,questionProgress(q)]));
+  const state = {...snapshot.workspace, questions: [],
+    questionState:{...importedQuestionState, ...snapshot.workspace.questionState}};
+  const replaceNotes = rows => notesTx('notes','readwrite',store=>{
+    store.clear();
+    for (const note of rows) store.put(note);
+  });
+  await replaceNotes(snapshot.notes);
+  if (!recovery && generation !== cloudGeneration) {
+    await notesWriting.catch(()=>{});
+    await replaceNotes(previousNotes);
+    return false;
+  }
+  try {
+    localStorage.setItem(key,JSON.stringify(state));
+  } catch(error) {
+    await replaceNotes(previousNotes);
+    throw error;
+  }
+  d=state;
+  hydrateQuestions();
+  notesRows=snapshot.notes;
+  if (recovery) { notesCurrent=''; session=null; exam=null; openLesson=-1; }
+  return true;
+}
 async function recoveryCopies(){let all=await notesTx('meta','readonly',s=>s.getAll());let list=all.filter(validBackup);if(!list.length){alert('No recovery copies yet.');return}notesDownload(JSON.stringify(list),'academy-recovery-copies.json','application/json')}
-function cloudPanel(){return '<article><h2>Data & backup</h2><p id="cloud-status" role="status">'+esc(cloudStatus)+'</p><p>Notes and original photos are stored in IndexedDB. Browser storage may be cleared, so keep an exported backup.</p><div class="q-toolbar"><button onclick="exportAcademyBackup()">Export full backup</button><button class="secondary" onclick="requestDurableStorage()">Request persistent storage</button><button class="secondary" onclick="recoveryCopies()">Export recovery copies</button></div><label>Restore full backup<input type="file" accept=".json,application/json" onchange="restoreFullBackup(this)"></label>'+(cloudConfig?'<div class="q-toolbar"><button onclick="cloudLogin()">Connect account</button><button class="secondary" onclick="cloudSync()">Sync now</button></div><small>Do not connect a shared device to another account. Conflicts stop sync rather than overwrite data.</small>':'<p><strong>Cloud sync not activated.</strong> A dedicated Supabase project and authenticated user account are required. No online backup has been made yet.</p>')+'</article>'}
+function migrationWorkspace(backup) {
+  if (!isRecord(backup)) throw Error('Invalid Chemistry Academy backup.');
+  const wrapped = backup.format === 'chemistry-academy-backup';
+  const workspace = wrapped ? backup.workspace : backup;
+  if ((wrapped && backup.version !== 1) || !isRecord(workspace) ||
+      !['tasks','questions','attempts','exams','refs'].every(field => Array.isArray(workspace[field]))) {
+    throw Error('Choose an Academy full backup or workspace export.');
+  }
+  if (wrapped && backup.ownerId && backup.ownerId !== window.Academy.user.id) {
+    throw Error('This backup was exported by a different Academy account.');
+  }
+  const notes = wrapped ? backup.notes : [];
+  const clean = {...workspace};
+  for (const field of [...workspaceLists, 'questions']) clean[field] ??= [];
+  const snapshot = {format:'chemistry-academy-backup', version:1, workspace:clean, notes};
+  if (!validBackup(snapshot) || workspaceLists.some(field => !Array.isArray(clean[field]))) {
+    throw Error('This backup contains invalid Academy data.');
+  }
+  return snapshot;
+}
+
+async function importedId(namespace, row) {
+  const bytes = new TextEncoder().encode(orderedJSON([namespace, row]));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return 'import-' + [...new Uint8Array(digest)].map(byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+
+async function mergeImportedRows(field, existing, incoming) {
+  const rows = [...existing];
+  const byId = new Map(rows.filter(isRecord).map(row=>[rowKey(field,row), row]));
+  const values = new Set(rows.filter(row=>!isRecord(row)).map(orderedJSON));
+  for (const row of incoming) {
+    if (!isRecord(row)) {
+      const value = orderedJSON(row);
+      if (!values.has(value)) { rows.push(row); values.add(value); }
+      continue;
+    }
+    let item = row;
+    if (field === 'mistakes') {
+      if (!item.questionId) continue;
+      const same = byId.get(item.questionId);
+      if (same) {
+        const combined = {...item, ...same, count:Math.max(same.count||0,item.count||0)};
+        if (!same.note && item.note) combined.note = item.note;
+        rows[rows.indexOf(same)] = combined;
+        byId.set(item.questionId, combined);
+        continue;
+      }
+    } else if (!item.id) {
+      item = {...row, id:await importedId(field, row)};
+    }
+    const identity = rowKey(field,item);
+    const same = byId.get(identity);
+    if (same) {
+      if (sameData(same,item)) continue;
+      if (field === 'attempts' || field === 'exams') continue;
+      item = {...row, id:await importedId(field, row)};
+      if (byId.has(item.id)) continue;
+      if (field === 'notes') item.title = (item.title || 'Note')+' (imported copy)';
+    }
+    rows.push(item);
+    byId.set(rowKey(field,item), item);
+  }
+  return rows;
+}
+
+async function mergeMigration(local, incoming) {
+  const workspace = {...local.workspace};
+  for (const field of workspaceLists) {
+
+    workspace[field] = await mergeImportedRows(field, workspace[field] ?? [], incoming.workspace[field] ?? []);
+  }
+  // Include progress for published questions retained in older backups. Keep local-only questions in the recovery archive.
+  const knownIds = new Set(d.questions.map(q => q.id));
+  const oldProgress = {...incoming.workspace.questionState};
+  for (const question of incoming.workspace.questions) {
+    if (knownIds.has(question.id)) oldProgress[question.id] = {...oldProgress[question.id], ...questionProgress(question)};
+  }
+  workspace.questionState = mergeValue(undefined, local.workspace.questionState ?? {}, oldProgress);
+  workspace.questions = [];
+  const notes = await mergeImportedRows('notes', local.notes, incoming.notes);
+  return {...local, workspace, notes};
+}
+
+let migrationInProgress = false;
+async function importAcademyBackup(input) {
+  const file = input.files?.[0];
+  if (!file || migrationInProgress) return;
+  if (!notesReady) { input.value=''; alert('Local storage is opening. Please try again.'); return; }
+  if (session || (exam && !exam.done)) { input.value=''; alert('Finish your current practice or exam before importing.'); return; }
+  migrationInProgress = true;
+  try {
+    const source = migrationWorkspace(JSON.parse(await file.text()));
+    if (!confirm('Import this backup into '+ (window.Academy.user.email || 'the signed-in account') +'? Existing progress will be kept.')) return;
+    await cloudBusy;
+    await notesWriting.catch(()=>{});
+    const generation = cloudGeneration;
+    const local = workspaceSnapshot();
+    const merged = await mergeMigration(local, source);
+    await notesTx('meta','readwrite',store=>{
+      store.put(source,'recovery-import-'+cryptoId());
+      store.put(local,'recovery-before-import-'+cryptoId());
+    });
+    if (generation!==cloudGeneration || !await applyWorkspace(merged,false)) {
+      throw Error('Your progress changed during import. Try again when you finish editing.');
+    }
+    cloudChanged();
+    render();
+    const status = $('#migration-status');
+    if (status) status.textContent = 'Backup imported. Existing progress kept. Check sync status above.';
+  } catch(error) {
+    alert('Import failed: ' + error.message);
+  } finally {
+    migrationInProgress = false;
+    input.value = '';
+    scheduleSync();
+  }
+}
+
+function cloudPanel() {
+  return '<article><h2>Data & backup</h2><p id="cloud-status" role="status">'+esc(cloudStatus)+'</p>'+
+    '<div class="q-toolbar"><button onclick="exportAcademyBackup()">Export full backup</button>'+
+    '<button class="secondary" onclick="cloudSync()">Sync now</button>'+
+    '<button class="secondary" onclick="recoveryCopies()">Export recovery copies</button>'+
+    '<button class="secondary" onclick="requestDurableStorage()">Request persistent storage</button></div>'+
+    '<details><summary>Restore a backup by replacing this workspace</summary>'+
+    '<input aria-label="Restore full backup" type="file" accept=".json,application/json" onchange="restoreFullBackup(this)"></details></article>'+
+    '<article id="academy-migration"><h2>Transfer from the old link</h2>'+
+    '<p>Open the old site in the same browser you used. Go to Settings → Data &amp; backup → Export full backup. Then sign in here and choose that JSON file. Your notes, flashcards and progress will be merged into this account.</p>'+
+    '<label>Import old backup<input type="file" accept=".json,application/json" onchange="importAcademyBackup(this)"></label>'+
+    '<p id="migration-status" role="status"></p></article>';
+}
 async function requestDurableStorage(){try{let ok=await navigator.storage?.persist?.();alert(ok?'Persistent storage granted. Still keep backups.':'Persistent storage not granted by this browser. Export backups regularly.')}catch{alert('Persistent storage is unavailable.')}}
-async function cloudInit(){if(!cloudConfig||!notesReady)return;try{let lib=await import('https://esm.sh/@supabase/supabase-js@2.49.4');cloudClient=lib.createClient(cloudConfig.url,cloudConfig.publishableKey,{auth:{persistSession:true,autoRefreshToken:true}});let {data}=await cloudClient.auth.getSession();if(data.session)await cloudConnect(data.session.user)}catch(e){cloudMsg('Cloud unavailable · '+e.message)}}
-async function cloudLogin(){if(!cloudClient){alert('Cloud client not available.');return}let email=prompt('Your academy account email');if(!email)return;let password=prompt('Your academy account password');if(!password)return;let {data,error}=await cloudClient.auth.signInWithPassword({email,password});if(error){alert(error.message);return}await cloudConnect(data.user)}
-async function cloudConnect(user){let owner=await notesTx('meta','readonly',s=>s.get('cloud-owner'));if(owner&&owner!==user.id){await cloudClient.auth.signOut();cloudMsg('This local workspace belongs to a different account. Export a backup and use a separate browser profile.');return}if(!owner&&!confirm('Connect this entire local workspace, including notes and photos, to '+(user.email||'this account')+'?')){await cloudClient.auth.signOut();return}await notesTx('meta','readwrite',s=>s.put(user.id,'cloud-owner'));cloudOwner=user.id;cloudUser=user;cloudBase=await notesTx('meta','readonly',s=>s.get('cloud-base'));cloudMsg('Connected · checking changes');await cloudSync()}
-async function cloudSync(){if(!cloudUser||!cloudClient||!notesReady||cloudBusy)return;if(!navigator.onLine){cloudMsg('Offline · local changes pending');return}if((exam&&!exam.done)||session){cloudMsg('Sync paused during active practice or exam');return}cloudBusy=true;let generation=cloudGeneration;try{await notesWriting.catch(()=>{});let local=workspaceSnapshot(),content=snapshotContent(local),{data:remote,error}=await cloudClient.from('academy_workspace').select('revision,payload').eq('user_id',cloudOwner).maybeSingle();if(error)throw error;if(generation!==cloudGeneration){cloudPending=true;return}let changed=!cloudBase||content!==cloudBase.content,remoteChanged=!!remote&&remote.revision!==cloudBase?.revision;
-if(remoteChanged&&changed){await notesTx('meta','readwrite',s=>s.put(remote.payload,'recovery-'+cryptoId()));cloudMsg('Sync conflict · both copies retained. Export local and recovery copies; merge before reconnecting.');return}
-if(remoteChanged&&!changed){await applyWorkspace(remote.payload);cloudBase={revision:remote.revision,content:snapshotContent(remote.payload)}}
-else if(changed){let bytes=new Blob([JSON.stringify(local)]).size;if(bytes>15*1024*1024)throw Error('Workspace exceeds the 15 MB snapshot limit. Export full backup; cloud file storage upgrade needed.');let result;if(remote){result=await cloudClient.from('academy_workspace').update({payload:local,revision:remote.revision+1}).eq('user_id',cloudOwner).eq('revision',remote.revision).select('revision').maybeSingle()}else{result=await cloudClient.from('academy_workspace').insert({user_id:cloudOwner,payload:local,revision:1}).select('revision').single()}if(result.error||!result.data)throw Error('Concurrent change or upload failed. Local data retained.');cloudBase={revision:result.data.revision,content}}
-else if(!remote){throw Error('Cloud copy missing; local data retained.')}
-if(cloudBase)await notesTx('meta','readwrite',s=>s.put(cloudBase,'cloud-base'));cloudPending=generation!==cloudGeneration;cloudMsg(cloudPending?'New local changes pending':'Synced · '+new Date().toLocaleString());
-}catch(e){cloudMsg('Not synced · '+e.message+' · local data retained')}finally{cloudBusy=false;if(generation!==cloudGeneration&&cloudUser){clearTimeout(cloudTimer);cloudTimer=setTimeout(cloudSync,1800)}}}
-async function initNotes(){try{notesDB=await notesOpenDB();notesRows=await notesTx('notes','readonly',s=>s.getAll());notesReady=true;notesMsg('Saved on this device');if(page==='Notes'||page==='Settings')render();cloudInit()}catch(e){notesError='Local notes storage unavailable: '+e.message;notesMsg(notesError);if(page==='Notes')render()}}
-const notesPrevRender=render;render=function(){notesPrevRender();let v=$('#view');if(page==='Notes')v.innerHTML=notesView();if(page==='My Learning'&&d.lessons[openLesson])v.insertAdjacentHTML('beforeend','<article><button onclick="notesFromLesson()">+ Add Notes for this lesson</button></article>');if(page==='Question Bank'&&session&&answered)v.insertAdjacentHTML('beforeend','<article><button onclick="notesFromQuestion(idx)">+ Add Notes for this question</button></article>');if(page==='Settings')v.insertAdjacentHTML('beforeend',cloudPanel())};
+
+function cloudSync() {
+  if (!notesReady || migrationInProgress) return Promise.resolve();
+  if (!navigator.onLine) {
+    cloudMsg('Offline · progress stays on this device');
+    return Promise.resolve();
+  }
+  if (cloudBusy) return cloudBusy;
+  cloudBusy = syncWorkspace().catch(error=>{
+    cloudMsg('Sync pending · '+error.message+' · local progress retained');
+  }).finally(()=>{cloudBusy=null;});
+  return cloudBusy;
+}
+
+async function syncWorkspace() {
+  const {db,user,check} = window.Academy;
+  const ownRow = () => db.from('academy_student_data').select('payload').eq('user_id',user.id).eq('item_key',workspaceItem);
+  const base = await notesTx('meta','readonly',store=>store.get('cloud-base'));
+  const legacy = await legacyRows(db,user.id);
+  for (let attempt=0;attempt<3;attempt++) {
+    const remote = check(await ownRow().maybeSingle())?.payload;
+    if (remote && (!remote.revision || !validBackup(remote.snapshot))) throw Error('Cloud workspace format is unsupported');
+    await notesWriting.catch(()=>{});
+    const generation = cloudGeneration;
+    const local = workspaceSnapshot();
+    const merged = remote ? mergeSnapshot(base,local,remote.snapshot) : structuredClone(local);
+    importLegacy(merged,legacy);
+    const localChanged = snapshotContent(merged) !== snapshotContent(local);
+    // Avoid replacing the question objects of a running session or a draft being typed.
+    if (localChanged && ((exam&&!exam.done)||session||
+        document.activeElement?.matches('#view input,#view textarea,#view select,[contenteditable=true]'))) {
+      deferredPull=true;
+      cloudMsg('Saved on this device · merge waits until you finish editing or practicing');
+      return;
+    }
+    const needsUpload=!remote||snapshotContent(merged)!==snapshotContent(remote.snapshot);
+    if (needsUpload) {
+      const payload={revision:cryptoId(),snapshot:merged};
+      if (new Blob([JSON.stringify(payload)]).size>15*1024*1024) throw Error('Workspace exceeds the 15 MB cloud backup limit');
+      const result=remote
+        ? await db.from('academy_student_data').update({payload,updated_at:new Date().toISOString()})
+          .eq('user_id',user.id).eq('item_key',workspaceItem).eq('payload->>revision',remote.revision).select('item_key').maybeSingle()
+        : await db.from('academy_student_data').insert({user_id:user.id,item_key:workspaceItem,payload}).select('item_key').maybeSingle();
+      if (result.error?.code==='23505' || (!result.error && !result.data)) continue;
+      check(result);
+    }
+    // Save the sent version as the merge base only once the local copy includes its changes.
+    if (generation!==cloudGeneration) {
+      if (needsUpload && !localChanged) await notesTx('meta','readwrite',store=>store.put(merged,'cloud-base'));
+      scheduleSync();
+      return;
+    }
+    if (localChanged) {
+      if (!await applyWorkspace(merged,false)) { scheduleSync(); return; }
+      render();
+    }
+    await notesTx('meta','readwrite',store=>store.put(merged,'cloud-base'));
+    deferredPull=false;
+    cloudMsg('Progress synced');
+    return;
+  }
+  scheduleSync();
+  throw Error('Progress is changing on another device');
+}
+async function initNotes(){try{notesDB=await notesOpenDB();notesRows=await notesTx('notes','readonly',s=>s.getAll());notesReady=true;notesMsg('Saved on this device');if(page==='Notes'||page==='Settings')render();cloudSync()}catch(e){notesError='Local notes storage unavailable: '+e.message;notesMsg(notesError);if(page==='Notes')render()}}
+const notesPrevRender=render;render=function(){notesPrevRender();let v=$('#view');if(page==='Notes')v.innerHTML=notesView();if(page==='My Learning'&&d.lessons[openLesson])v.insertAdjacentHTML('beforeend','<article><button onclick="notesFromLesson()">+ Add Notes for this lesson</button></article>');if(page==='Question Bank'&&session&&answered)v.insertAdjacentHTML('beforeend','<article><button onclick="notesFromQuestion(idx)">+ Add Notes for this question</button></article>');if(page==='Settings')v.insertAdjacentHTML('beforeend',cloudPanel());if(deferredPull&&!session&&(!exam||exam.done))scheduleSync()};
 pages.push('Notes');let notesNav=document.createElement('button');notesNav.textContent='Notes';notesNav.onclick=()=>navigate('Notes');$('#nav').append(notesNav);artMap.Notes=['library',7,'Capture, organize and review'];refreshNavArt();
-window.addEventListener('academy-workspace-saved',()=>cloudChanged());window.addEventListener('online',()=>{if(cloudUser)cloudSync()});window.addEventListener('offline',()=>{if(cloudUser)cloudMsg('Offline · local changes pending')});setInterval(()=>{if(cloudUser&&!cloudBusy&&navigator.onLine)cloudSync()},60000);initNotes();render();
+
+window.addEventListener('academy-workspace-saved',cloudChanged);
+window.addEventListener('online',cloudSync);
+window.addEventListener('offline',()=>cloudMsg('Offline · progress stays on this device'));
+window.addEventListener('focus',()=>{if(navigator.onLine)cloudSync()});
+document.addEventListener('focusout',()=>{if(deferredPull)scheduleSync()});
+setInterval(()=>{if(navigator.onLine)cloudSync()},60000);
+initNotes();
+render();
