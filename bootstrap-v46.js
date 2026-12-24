@@ -22,7 +22,7 @@
   const bank=await db.from('academy_questions').select(fields).eq('status','published').order('id').limit(1000);
   if(bank.error)throw bank.error;
   window.ACADEMY_BANK=bank.data||[];try{localStorage.setItem('academy-bank-v46:'+uid,JSON.stringify(window.ACADEMY_BANK));localStorage.setItem('academy-v46-verified',JSON.stringify({uid,role,expires:Date.now()+24*3600000}))}catch{} }
-  stage('Preparing your study tools…');await load('./app.js?v=490');await load('./notes.js?v=462');await load('./academy-v46.js?v=462');
+  stage('Preparing your study tools…');await load('./app.js?v=491');await load('./notes.js?v=462');await load('./academy-v46.js?v=491');
   if(typeof render!=='function'||typeof mergePublished46!=='function'||typeof cloudSync!=='function'||typeof getImages46!=='function')throw Error('Dashboard initialization failed. Reload to retry.');if(!offline&&window.ACADEMY_FRESH&&window.ACADEMY_INITIAL_SYNC){stage('Restoring your study workspace…');await window.ACADEMY_INITIAL_SYNC;}status.hidden=true;
   document.getElementById('academy-account').hidden=role!=='admin';document.getElementById('academy-logout').hidden=false;
   document.getElementById('academy-logout').onclick=async()=>{if(!confirm('Sign out? Unsynced changes remain on this device.'))return;try{if(db){const result=await db.auth.signOut({scope:'local'});if(result.error)throw result.error}else authStore48.removeItem(authKey48);localStorage.removeItem(rememberKey48);localStorage.removeItem('academy-v46-verified');location.replace('./accounts')}catch(e){alert(e.message)}};
