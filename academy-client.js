@@ -1,5 +1,5 @@
 const config = window.AcademyConfig;
-const worker = navigator.serviceWorker?.register('./sw.js?v=50', {updateViaCache: 'none'}).catch(() => {});
+const worker = navigator.serviceWorker?.register('./sw.js?v=51', {updateViaCache: 'none'}).catch(() => {});
 const client = new Promise((resolve, reject) => {
   const js = document.createElement('script');
   js.src = config.sdk;

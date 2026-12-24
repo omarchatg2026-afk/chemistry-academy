@@ -1,5 +1,5 @@
-import {client, check, config, membership, readStorage, signOut} from './academy-client.js?v=50';
-import {openBank} from './question-bank.js?v=50';
+import {client, check, config, membership, readStorage, signOut} from './academy-client.js?v=51';
+import {openBank} from './question-bank.js?v=51';
 
 const byId = id => document.getElementById(id);
 const show = (id, visible) => { byId(id).hidden = !visible; };
@@ -41,6 +41,18 @@ async function activate(code) {
   if (!check(await db.rpc('academy_redeem_code', {p_code: code}))) {
     throw Error('Invalid or expired access code.');
   }
+}
+
+const welcomeKey = userId => 'academy-v46-welcome-seen:' + userId;
+
+async function openWelcomeAfterExamCheck(user, member) {
+  await window.Academy.checkChapterOneAttempt();
+  const dialog = byId('welcome');
+  if (member.role !== 'student' || openedUser !== user.id || params.has('migrate') ||
+      window.Academy.openedWithChapterOneExam() || sessionStorage.getItem(welcomeKey(user.id)) ||
+      dialog.open) return;
+  dialog.showModal();
+  sessionStorage.setItem(welcomeKey(user.id), '1');
 }
 
 async function refresh({autoActivate = true} = {}) {
@@ -88,12 +100,12 @@ async function refresh({autoActivate = true} = {}) {
     admin.onclick = () => location.assign('./accounts.html');
     byId('workspace-logout').before(admin);
   }
-  await script('./app.js?v=50');
-  await script('./notes.js?v=50');
-  window.Academy.checkChapterOneAttempt();
+  await script('./app.js?v=51');
+  await script('./notes.js?v=51');
   openedUser = user.id;
   show('account-gate', false);
   show('workspace', true);
+  openWelcomeAfterExamCheck(user, member).catch(()=>{});
   if (params.has('migrate')) {
     navigate('Settings');
     byId('academy-migration')?.scrollIntoView({block:'start'});
@@ -109,7 +121,9 @@ byId('enter-academy').onclick = () => byId('welcome').close();
 byId('openSignup').onclick = () => { show('auth', false); show('signup', true); };
 byId('backLogin').onclick = () => { show('auth', true); show('signup', false); };
 byId('auth').onsubmit = handle(async () => {
-  check(await db.auth.signInWithPassword({email: byId('email').value.trim(), password: byId('password').value}));
+  const result = check(await db.auth.signInWithPassword({email: byId('email').value.trim(), password: byId('password').value}));
+  const userId = result.user?.id ?? result.session?.user?.id;
+  if (userId) sessionStorage.removeItem(welcomeKey(userId));
   byId('password').value = '';
   await refresh();
 });
@@ -144,6 +158,7 @@ byId('workspace-logout').onclick = byId('account-logout').onclick = handle(async
   try {
     await window.Academy?.flush?.();
     await signOut(db);
+    if (openedUser) sessionStorage.removeItem(welcomeKey(openedUser));
     sessionStorage.removeItem(pendingKey);
     location.replace('./index.html');
   } catch (error) {
