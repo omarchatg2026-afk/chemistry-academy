@@ -21,12 +21,12 @@
   const bank=await db.from('academy_questions').select(fields).eq('status','published').order('id').limit(1000);
   if(bank.error)throw bank.error;
   window.ACADEMY_BANK=bank.data||[];try{localStorage.setItem('academy-bank-v46:'+uid,JSON.stringify(window.ACADEMY_BANK));localStorage.setItem('academy-v46-verified',JSON.stringify({uid,role,expires:Date.now()+24*3600000}))}catch{} }
-  await load('./app.js?v=461');await load('./notes.js?v=461');await load('./academy-v46.js?v=461');
-  main.hidden=false;status.hidden=true;
+  await load('./app.js?v=462');await load('./notes.js?v=462');await load('./academy-v46.js?v=462');
+  if(typeof render!=='function'||typeof mergePublished46!=='function'||typeof cloudSync!=='function'||typeof getImages46!=='function')throw Error('Dashboard initialization failed. Reload to retry.');if(!offline&&window.ACADEMY_FRESH&&window.ACADEMY_INITIAL_SYNC)await window.ACADEMY_INITIAL_SYNC;main.hidden=false;status.hidden=true;
   const welcome=document.getElementById('welcome');if(!sessionStorage.getItem('academy-v46-welcome:'+uid)){welcome.showModal();document.getElementById('enter-academy').onclick=()=>{sessionStorage.setItem('academy-v46-welcome:'+uid,'1');welcome.close()}}
   document.getElementById('academy-account').hidden=false;document.getElementById('academy-logout').hidden=false;
   document.getElementById('academy-logout').onclick=async()=>{if(!confirm('Sign out? Unsynced changes remain on this device.'))return;try{if(db){const result=await db.auth.signOut({scope:'local'});if(result.error)throw result.error}else localStorage.removeItem('chemistry-v4-auth');localStorage.removeItem('academy-v46-verified');location.replace('./accounts')}catch(e){alert(e.message)}};
-  if(db)db.auth.onAuthStateChange((event)=>{if(event==='SIGNED_OUT'){localStorage.removeItem('academy-v46-verified');location.replace('./accounts')}});
+  const leave=()=>{main.hidden=true;localStorage.removeItem('academy-v46-verified');location.replace('./accounts')};if(db)db.auth.onAuthStateChange((event,s)=>{if(event==='SIGNED_OUT'||(s?.user?.id&&s.user.id!==uid))leave()});window.addEventListener('storage',e=>{if(e.key==='chemistry-v4-auth'){try{if(JSON.parse(e.newValue||'null')?.user?.id!==uid)leave()}catch{leave()}}});
   if(offline){const notice=document.querySelector('.notice');notice.textContent='Offline session · changes saved on this device. Reconnect and reopen to sync.';window.addEventListener('online',()=>{notice.textContent='Connection restored · reopen the academy to verify your account and sync.';let b=document.createElement('button');b.textContent='Reconnect & sync';b.onclick=()=>location.reload();notice.append(b)},{once:true})}
  }catch(e){fail('Academy could not connect. '+(e.message||'Please retry online.'))}
 })();
