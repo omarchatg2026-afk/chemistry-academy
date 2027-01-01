@@ -1,5 +1,6 @@
 /* V4.6 — authenticate first, then load existing academy scripts. */
 (async function(){
+ const recoveryHash=new URLSearchParams(location.hash.slice(1));if(recoveryHash.get('type')==='recovery'||new URLSearchParams(location.search).get('recovery')==='1'){const target=new URL('./accounts?recovery=1',location.href);target.hash=location.hash;location.replace(target.href);return;}
  const status=document.getElementById('academy-gate'),main=document.querySelector('main');
  const welcome=document.getElementById('welcome'),welcomeStatus=document.getElementById('welcome-status'),enter=document.getElementById('enter-academy'),progress=document.getElementById('welcome-progress'),retry=document.getElementById('welcome-retry');const stage=msg=>{status.textContent=msg;welcomeStatus.textContent=msg};const fail=msg=>{clearTimeout(window.academyStartup?.timer);stage(msg);progress.hidden=true;enter.disabled=true;retry.hidden=false;document.getElementById('academy-retry').hidden=false};
  let db=null,uid=null,role=null,offline=false; const load=src=>new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=src;s.onload=resolve;s.onerror=()=>reject(Error('Failed to load '+src));document.body.append(s)});
